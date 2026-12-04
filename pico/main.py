@@ -14,7 +14,7 @@ PAN_PIN, TILT_PIN  = 14, 15
 PAN_MIN, PAN_MAX   = 20, 160
 TILT_MIN, TILT_MAX = 30, 150
 MIN_US, MAX_US     = 500, 2500   # SG90 0°~180° 펄스 폭. 끝에서 서보가 웅웅거리면 600/2400으로 좁힐 것
-# ↓ 세 값은 PC cam_test.py의 SPRING_STIFF, SPRING_VMAX, SPRING_AMAX와 반드시 같게 (PC가 이 계산으로 짐벌 위치를 추정)
+# ↓ 세 값은 pc/config.py의 SPRING_STIFF, SPRING_VMAX, SPRING_AMAX와 반드시 같게 (PC가 이 계산으로 짐벌 위치를 추정)
 STIFF   = 15.0                   # 스프링 강도(rad/s). 클수록 반응 빠르고 뚝뚝 끊김. 25는 프레임마다 멈칫, 12는 느림
 V_MAX   = 300.0                  # 최대 속도 (°/s). 이전 90
 A_MAX   = 3000.0                 # 최대 가속도 (°/s²). 이전 720

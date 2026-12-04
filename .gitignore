@@ -9,7 +9,9 @@ venv/
 __MACOSX/
 
 # 실행 중 생기는 파일
+pc/snapshots/
 pc/test_shots/
+.venv/
 *.zip
 
 # 개인 백업·초기 실험 파일 (git 기록이 백업을 대신함)

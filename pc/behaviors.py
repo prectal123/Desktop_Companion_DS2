@@ -1,19 +1,13 @@
-# behaviors.py — 손 제스처 판별 + 짐벌 동작(애니메이션) 정의
+# behaviors.py — 손 제스처 판별 + 짐벌 동작(애니메이션) 모양
 #   손바닥 펴고 좌우로 흔들기(WAVE) → 고개를 원형으로 빙빙(CIRCLE)
-#   브이(V) 0.6초 유지             → 끄덕끄덕(NOD)
+#   브이(V) 유지                    → 끄덕끄덕(NOD)
 #   얼굴을 놓침                     → 제자리에서 두리번(SEARCH)
-# 동작은 "시작 위치 기준 오프셋(°)"을 시간 함수로 돌려주고, cam_test.py의 track_loop가 20ms마다 보냄
+# 동작은 "시작 위치 기준 오프셋(°)"을 시간 함수로 돌려주고, control.py가 20ms마다 보냄. 크기·속도는 config.py
 
 import math, collections
+from config import *
 
-# ── 제스처 판별 ───────────────────────────────────────────────────────
-V_HOLD_SEC     = 0.6    # 브이를 이만큼 유지해야 인정(초)
-V_REARM_SEC    = 0.5    # 브이로 한 번 동작한 뒤, 손을 이만큼 내렸다가 다시 해야 또 인정(초)
-WAVE_WINDOW    = 1.5    # 흔들기를 판단하는 최근 구간(초)
-WAVE_MIN_SWING = 30     # 한 번 흔들 때 손목이 좌우로 움직여야 하는 최소 거리(px)
-WAVE_REVERSALS = 2      # 방향을 이만큼 바꿔야 흔들기로 인정 (좌→우→좌)
-
-TIP = (8, 12, 16, 20)   # 검지·중지·약지·소지 끝 (MediaPipe 관절 번호)
+TIP = (8, 12, 16, 20)   # 검지·중지·약지·소지 끝 (MediaPipe 손 관절 번호)
 PIP = (6, 10, 14, 18)   # 각 손가락 가운데 마디
 
 def hand_shape(lm, w, h):
@@ -32,10 +26,10 @@ def hand_shape(lm, w, h):
 
 class GestureDetector:
     def __init__(self):
-        self.wrist_x  = collections.deque()   # (시각, 손목 x) — 손바닥을 편 동안만
-        self.v_since  = None
-        self.v_last   = 0.0
-        self.v_armed  = True
+        self.wrist_x = collections.deque()   # (시각, 손목 x) — 손바닥을 편 동안만
+        self.v_since = None
+        self.v_last  = 0.0
+        self.v_armed = True
 
     def update(self, shapes, now):
         # shapes: [(모양, (손목x, 손목y)), ...] 이번 프레임의 손들. 제스처가 완성되면 "WAVE" / "V" 반환
@@ -74,27 +68,21 @@ class GestureDetector:
                 count, dirn, ext = count + 1, -dirn, x
         return count
 
-# ── 동작 (시작 위치 기준 pan·tilt 오프셋, 단위 °) ─────────────────────
-# Pico 스프링(STIFF 15)이 빠른 움직임을 조금 줄이므로, 실제 크기는 설정값의 약 80~90%
-CIRCLE_R, CIRCLE_PERIOD, CIRCLE_TURNS = 15.0, 1.0, 2    # 반지름, 한 바퀴 시간(초), 바퀴 수
-NOD_AMP, NOD_PERIOD, NOD_COUNT        = 15.0, 0.6, 2    # 숙이는 각도, 한 번 시간(초), 횟수
-SEARCH_PAN,  SEARCH_PAN_PERIOD        = 30.0, 5.0       # 두리번: 좌우 폭, 왕복 시간(초)
-SEARCH_TILT, SEARCH_TILT_PERIOD       = 5.0, 3.3        #         위아래 폭 (좌우와 주기를 어긋나게 해 자연스럽게)
-
-ANIM_SEC = {"CIRCLE": CIRCLE_PERIOD * CIRCLE_TURNS, "NOD": NOD_PERIOD * NOD_COUNT}
+GESTURE_ANIM = {"WAVE": "CIRCLE", "V": "NOD"}
+ANIM_SEC     = {"CIRCLE": CIRCLE_PERIOD * CIRCLE_TURNS, "NOD": NOD_PERIOD * NOD_COUNT}
 
 def _ramp(t, total, edge):
     # 시작·끝에서 크기를 0부터 서서히 키우고 줄여 툭 튀지 않게
     return max(0.0, min(1.0, t / edge, (total - t) / edge))
 
-def anim_offset(kind, t, tilt_down):
-    # tilt_down: 틸트 값이 커질 때 카메라가 아래를 보면 +1, 위를 보면 -1 (cam_test의 TILT_DIR)
+def anim_offset(kind, t):
+    # 동작 시작 t초 뒤의 (pan, tilt) 오프셋(°). TILT_DIR 방향이 "아래"
     if kind == "CIRCLE":
         a = 2 * math.pi * t / CIRCLE_PERIOD
         r = CIRCLE_R * _ramp(t, ANIM_SEC["CIRCLE"], 0.25)
-        return r * math.sin(a), r * math.cos(a) * tilt_down
+        return r * math.sin(a), r * math.cos(a) * TILT_DIR
     if kind == "NOD":
-        return 0.0, tilt_down * NOD_AMP * (1 - math.cos(2 * math.pi * t / NOD_PERIOD)) / 2
+        return 0.0, TILT_DIR * NOD_AMP * (1 - math.cos(2 * math.pi * t / NOD_PERIOD)) / 2
     if kind == "SEARCH":
         r = min(1.0, t / 1.0)
         return (r * SEARCH_PAN * math.sin(2 * math.pi * t / SEARCH_PAN_PERIOD),
