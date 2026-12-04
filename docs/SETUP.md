@@ -1,54 +1,56 @@
-# 설치·연결 가이드
+# Setup and connection guide
 
-## 0. 준비물
+**English** | [한국어](ko/SETUP.md) | [Русский](ru/SETUP.md) | [Қазақша](kk/SETUP.md)
 
-| 부품 | 비고 |
+## 0. Parts
+
+| Part | Notes |
 |---|---|
-| Raspberry Pi Pico (또는 Pico W) | MicroPython 사용 |
-| SG90 180° 서보 × 2 | 좌우(Pan) 1개, 위아래(Tilt) 1개 |
-| USB 웹캠 | 짐벌 위에 장착. macOS에서는 이름에 `WEBCAM`이 들어간 카메라를 자동으로 찾음 (다르면 `PREFER_CAM`/`CAM_INDEX`, 아래 참고) |
-| 5V 외부 전원 (권장) | 서보용. 5V 2A 정도 |
-| USB 케이블 2개, 점퍼선 | Pico용 케이블은 **데이터 전송이 되는** 케이블이어야 함 |
-| PC | macOS에서 개발·검증됨. Windows/Linux는 이론상 동작하지만 검증 안 됨 |
+| Raspberry Pi Pico (or Pico W) | Runs MicroPython |
+| 2 × SG90 180° servo | One for left/right (Pan), one for up/down (Tilt) |
+| USB webcam | Mounted on the gimbal. On macOS the camera whose name contains `WEBCAM` is picked automatically (if yours differs, see `PREFER_CAM`/`CAM_INDEX` below) |
+| External 5 V supply (recommended) | For the servos. About 5 V 2 A |
+| 2 USB cables, jumper wires | The Pico cable must support **data**, not charging only |
+| PC | Developed and tested on macOS. Windows/Linux should work but are untested |
 
-## 1. 배선
+## 1. Wiring
 
 ```
- 서보 선 색        연결
- ─────────────    ──────────────────────────────────────────
- Pan  주황(신호) → Pico GP14  (19번 핀)
- Tilt 주황(신호) → Pico GP15  (20번 핀)
- 두 서보 빨강(+) → 외부 5V (+)        ※ 외부 전원이 없으면 Pico VBUS(40번 핀)
- 두 서보 갈색(−) → 외부 5V (−)  ──┐
- Pico GND(38번 핀 등) ────────────┘    ※ GND는 반드시 서로 연결 (공통 접지)
+ Servo wire          Connect to
+ ────────────────    ──────────────────────────────────────────
+ Pan  orange (signal) → Pico GP14  (pin 19)
+ Tilt orange (signal) → Pico GP15  (pin 20)
+ Both servos red (+)  → external 5V (+)      * without an external supply: Pico VBUS (pin 40)
+ Both servos brown (−)→ external 5V (−)  ──┐
+ Pico GND (pin 38, etc.) ──────────────────┘ * GND must be connected together (common ground)
 ```
 
-- **3V3 핀에 서보 전원을 연결하지 말 것** (힘 부족, Pico 리셋)
-- VBUS(USB 5V)로 서보를 돌리면 빠르게 움직일 때 전류가 부족해 Pico가 멈추거나 USB가 끊길 수 있음 → 시연에는 외부 5V 권장
-- 핀 번호는 Pico 위에서 USB 단자가 위로 오게 놓았을 때 왼쪽 위가 1번, 오른쪽 위가 40번
-- 각도 기준: 서보 90° = 정면. 조립할 때 서보를 90°로 보낸 상태(`upload_pico.py` 직후 또는 `check_setup.py --move`)에서 혼(horn)을 정면 방향으로 끼울 것. 정면이 어긋나 있으면 한쪽으로 금방 한계(좌우 20~160°, 위아래 30~150°)에 걸림
+- **Do not power the servos from the 3V3 pin** (not enough torque, the Pico resets)
+- Running the servos from VBUS (USB 5 V) can starve the Pico of current during fast moves, so it freezes or drops off USB → use an external 5 V supply for demos
+- Pin numbers: with the Pico's USB connector at the top, top-left is pin 1 and top-right is pin 40
+- Angle reference: servo 90° = straight ahead. When assembling, send the servos to 90° (right after `upload_pico.py`, or with `check_setup.py --move`) and attach the horns pointing straight ahead. If "straight ahead" is off, the gimbal soon hits a limit on one side (Pan 20–160°, Tilt 30–150°)
 
-## 2. Pico에 MicroPython 설치 (처음 한 번)
+## 2. Install MicroPython on the Pico (once)
 
-1. https://micropython.org/download/RPI_PICO/ 에서 최신 `.uf2` 다운로드 (Pico W는 `RPI_PICO_W`)
-2. Pico의 **BOOTSEL 버튼을 누른 채로** USB를 PC에 꽂음 → `RPI-RP2`라는 드라이브가 나타남
-3. `.uf2` 파일을 그 드라이브에 끌어다 놓으면 자동으로 재시작되며 설치 끝
-4. 확인: `.venv/bin/python -m mpremote devs` 에 `2e8a`가 들어간 줄이 보이면 성공
+1. Download the latest `.uf2` from https://micropython.org/download/RPI_PICO/ (Pico W: `RPI_PICO_W`)
+2. **Hold the Pico's BOOTSEL button** while plugging USB into the PC → a drive called `RPI-RP2` appears
+3. Drag the `.uf2` file onto that drive; the Pico restarts automatically and the install is done
+4. Check: `.venv/bin/python -m mpremote devs` should list a line containing `2e8a`
 
-## 3. PC 환경
+## 3. PC environment
 
 ### macOS / Linux
 
 ```bash
-./setup.sh                                     # .venv 생성 + pc/requirements.txt 설치
-.venv/bin/python pc/tools/check_setup.py       # 점검
-.venv/bin/python pc/tools/upload_pico.py       # 펌웨어 업로드 (Pico 연결 상태에서)
-.venv/bin/python pc/app.py                     # 실행
+./setup.sh                                     # create .venv + install pc/requirements.txt
+.venv/bin/python pc/tools/check_setup.py       # check
+.venv/bin/python pc/tools/upload_pico.py       # upload firmware (with the Pico connected)
+.venv/bin/python pc/app.py                     # run
 ```
 
-- Python 3.9~3.12 필요 (mediapipe 제약). 3.11 권장. 없으면 macOS: `brew install python@3.11`
-- **macOS 카메라 권한**: 처음 실행할 때 터미널 앱(Terminal, iTerm, VS Code 등)에 카메라 접근 허용 창이 뜸. 놓쳤으면 시스템 설정 → 개인정보 보호 및 보안 → 카메라 에서 해당 앱을 켜고 앱을 다시 시작
-- Linux: 시리얼 포트 권한이 없으면 `sudo usermod -aG dialout $USER` 후 재로그인
+- Requires Python 3.9–3.12 (mediapipe limitation). 3.11 recommended. If missing, on macOS: `brew install python@3.11`
+- **macOS camera permission**: on first run, a prompt asks to allow camera access for your terminal app (Terminal, iTerm, VS Code, …). If you missed it, enable that app under System Settings → Privacy & Security → Camera, then restart the app
+- Linux: if you lack serial port permission, run `sudo usermod -aG dialout $USER` and log in again
 
 ### Windows
 
@@ -60,39 +62,39 @@ py -3.11 -m venv .venv
 .venv\Scripts\python pc\app.py
 ```
 
-- Windows에서는 카메라 이름으로 고르지 않고 0번 카메라를 씀. 노트북 내장 카메라가 0번이면 웹캠 번호를 지정: `$env:CAM_INDEX=1` 후 실행
+- On Windows the camera is not chosen by name; camera 0 is used. If the laptop's built-in camera is 0, set the webcam's number first: `$env:CAM_INDEX=1`
 
-## 4. 환경 변수 (선택)
+## 4. Environment variables (optional)
 
-| 변수 | 기본값 | 용도 |
+| Variable | Default | Purpose |
 |---|---|---|
-| `PREFER_CAM` | `WEBCAM` | (macOS) 이름에 이 문자열이 들어간 카메라만 사용. 예: `PREFER_CAM=FaceTime` |
-| `CAM_INDEX` | 없음 | 이름 대신 카메라 번호로 지정 (모든 OS). 예: `CAM_INDEX=1` |
-| `PICO_PORT` | 자동 (VID 0x2E8A) | Pico 포트를 직접 지정. 예: `/dev/cu.usbmodem1401`, `COM5` |
-| `PORT` | `5001` | 웹 서버 포트 |
+| `PREFER_CAM` | `WEBCAM` | (macOS) Only use a camera whose name contains this string. E.g. `PREFER_CAM=FaceTime` |
+| `CAM_INDEX` | none | Select the camera by number instead of name (all OSes). E.g. `CAM_INDEX=1` |
+| `PICO_PORT` | auto (VID 0x2E8A) | Set the Pico port directly. E.g. `/dev/cu.usbmodem1401`, `COM5` |
+| `PORT` | `5001` | Web server port |
 
-macOS 카메라 이름 확인: `system_profiler SPCameraDataType`
+To see camera names on macOS: `system_profiler SPCameraDataType`
 
-## 5. 동작 확인 순서
+## 5. Step-by-step check
 
-1. `check_setup.py`가 모두 `[OK]`
-2. `check_setup.py --move` → 서보가 정면 → 좌우 → 위아래로 10°씩 움직임
-3. `app.py` 실행 후 http://localhost:5001 에서 얼굴에 초록 박스, 오른쪽 위 `Mode: TRACK`
-4. 얼굴을 화면 한쪽으로 옮기면 짐벌이 따라가 얼굴이 가운데로 옴
-   - 반대로 도망가면 `pc/config.py`의 `PAN_DIR`(좌우) 또는 `TILT_DIR`(위아래) 부호를 바꿈
-5. 손바닥 흔들기 → `Mode: ANIM` + 원 돌리기 / 브이 → 끄덕임 / 얼굴을 가리면 2초 뒤 `Mode: SEARCH`
+1. `check_setup.py` reports all `[OK]`
+2. `check_setup.py --move` → the servos go straight ahead → left/right → up/down by 10°
+3. Run `app.py`, open http://localhost:5001: a green box on your face, `Mode: TRACK` at the top right
+4. Move your face to one side of the frame: the gimbal follows and brings the face back to the center
+   - If it moves away instead, flip the sign of `PAN_DIR` (left/right) or `TILT_DIR` (up/down) in `pc/config.py`
+5. Wave an open palm → `Mode: ANIM` + circle / V sign → nod / cover your face → `Mode: SEARCH` after 2 s
 
-## 6. 문제 해결
+## 6. Troubleshooting
 
-| 증상 | 원인·해결 |
+| Symptom | Cause / fix |
 |---|---|
-| `[FAIL] 카메라 열기 실패 — 카메라 권한 없음` | 3절의 macOS 카메라 권한 참고 |
-| `[FAIL] 이름에 'WEBCAM'이 들어간 카메라가 없음` | 웹캠 연결 확인. 이름이 다르면 `PREFER_CAM`을 이름 일부로 지정 |
-| 라이브 뷰가 자꾸 멈춤, 터미널에 `카메라 끊김` 반복 | 웹캠 USB 접촉 불량. 짐벌이 움직일 때 케이블이 흔들리지 않게 고정, 허브 대신 PC에 직접 연결. 다시 붙으면 자동 복구 |
-| `Pico 포트 없음` | 데이터 케이블인지, MicroPython이 설치됐는지 확인 (2절) |
-| `Resource busy` / `failed to access` | 다른 프로그램(app.py, Thonny, 다른 터미널)이 Pico 포트를 쓰는 중 → 끄기 |
-| `could not enter raw repl` | Pico USB를 뽑았다 다시 꽂고 재시도 |
-| 짐벌이 갑자기 안 움직임 (상태는 `connected`) | 서보 전류로 Pico가 멈춤. `app.py` 종료 → Pico 다시 꽂기 → 다시 실행. 자주 생기면 외부 5V 전원 |
-| 한쪽으로 끝까지 가서 안 돌아옴 | 방향 부호(`PAN_DIR`/`TILT_DIR`)가 반대이거나, 혼이 정면에 맞게 안 끼워짐 (1절) |
-| 움직임이 뚝뚝 끊김 | 매끄러운 명령에도 끊기면 기계 문제(회전판 마찰, 축 어긋남, 무게 쏠림, 서보 기어 손상) |
-| 목표를 지나쳐 흔들림 | `pc/config.py`의 `TRACK_K`를 0.6으로 |
+| `[FAIL]` camera open failed — no camera permission | See macOS camera permission in section 3 |
+| `[FAIL]` no camera whose name contains 'WEBCAM' | Check the webcam connection. If its name differs, set `PREFER_CAM` to part of the name |
+| Live view keeps freezing, `카메라 끊김` (camera lost) repeats in the terminal | Loose webcam USB connection. Secure the cable so it doesn't shake when the gimbal moves; plug into the PC directly instead of a hub. Recovers automatically when it reconnects |
+| Pico port not found | Check the cable carries data and MicroPython is installed (section 2) |
+| `Resource busy` / `failed to access` | Another program (app.py, Thonny, another terminal) is using the Pico port → close it |
+| `could not enter raw repl` | Unplug and re-plug the Pico, then retry |
+| Gimbal suddenly stops moving (status still `connected`) | The Pico froze from servo current. Stop `app.py` → re-plug the Pico → run again. If frequent, use an external 5 V supply |
+| Goes all the way to one side and stays there | Direction sign (`PAN_DIR`/`TILT_DIR`) is reversed, or the horn isn't attached straight ahead (section 1) |
+| Motion is choppy | If it is choppy even with smooth commands, it's mechanical (turntable friction, misaligned axis, off-center weight, damaged servo gears) |
+| Overshoots and wobbles | Set `TRACK_K` in `pc/config.py` to 0.6 |
