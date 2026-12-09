@@ -15,6 +15,14 @@ A 2-axis gimbal desk companion that turns its head to follow your face and react
 | ✌️ V sign held for 0.6 s | Nods twice → returns to where it was |
 | Face lost for more than 2 s | Looks around in place → resumes following once a face is found |
 
+Tracking leaves the gimbal still while the face stays in the central zone (`DEADZONE_FRAC`), so small head movements and jitter in the face box do not move it. Faces narrower than `FACE_MIN_PX` (distant people, objects) are ignored. While the camera or the Pico is disconnected, tracking pauses and reconnects automatically.
+
+### Situation awareness and Telegram (optional)
+
+- `pc/situation.py` tracks presence (arrive / leave), sitting time and simple expressions (smile, drowsy, yawns) from MediaPipe FaceMesh, and writes a daily log to `pc/lifelog/` (not committed: personal data)
+- `pc/telegram_bot.py` sends these events to a Telegram chat and answers `/status`, `/photo`, `/today`. Put the bot token in `pc/telegram_token.txt` (or `TELEGRAM_TOKEN`); the first chat that sends `/start` becomes the owner. Both files are git-ignored. Without a token the bot is simply off
+- Expression thresholds are still being calibrated
+
 > Coding agents: read [AGENTS.md](AGENTS.md) first.
 
 ## Quick start
@@ -131,10 +139,15 @@ pc/
   devices.py          Camera and Pico connections (auto-reconnect)
   camera_worker.py    Child process dedicated to the camera
   state.py            Values shared between threads
+  situation.py        Presence, sitting time, expressions → events + daily log
+  telegram_bot.py     Telegram notifications and commands
   yunet.onnx          Face detection model (OpenCV Zoo YuNet, MIT License)
   tools/
     check_setup.py    Environment and connection check
     upload_pico.py    Pico firmware upload
+    cam_check.py      Checks that the webcam actually delivers frames (4 s)
+    move_cam_test.py  Moves the gimbal through 14 poses and reports frame drops per pose (finds cable problems)
+    measure_fov.py    Measures the camera's effective HFOV/VFOV by turning the gimbal ±8°
 pico/
   main.py             Pico firmware (MicroPython)
 ```

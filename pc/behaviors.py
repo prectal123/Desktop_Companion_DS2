@@ -31,11 +31,17 @@ class GestureDetector:
         self.v_last  = 0.0
         self.v_armed = True
 
-    def update(self, shapes, now):
+    def reset(self):
+        # 짐벌이 동작(원·끄덕임·두리번) 중일 때: 카메라가 움직여 손이 흔드는 것처럼 보이므로 기록을 버림
+        self.wrist_x.clear()
+        self.v_since = None
+
+    def update(self, shapes, now, ref_x=None):
         # shapes: [(모양, (손목x, 손목y)), ...] 이번 프레임의 손들. 제스처가 완성되면 "WAVE" / "V" 반환
+        # ref_x: 얼굴 중심 x. 손목 위치를 얼굴 기준으로 재서, 짐벌이 돌아 화면 전체가 움직여도 흔들기로 착각하지 않음
         open_hand = next((wr for s, wr in shapes if s == "OPEN"), None)
-        if open_hand:
-            self.wrist_x.append((now, open_hand[0]))
+        if open_hand and ref_x is not None:     # 얼굴이 안 보이면 기준이 없어 흔들기 판단 안 함
+            self.wrist_x.append((now, open_hand[0] - ref_x))
         while self.wrist_x and now - self.wrist_x[0][0] > WAVE_WINDOW:
             self.wrist_x.popleft()
         if self._reversals() >= WAVE_REVERSALS:

@@ -1,0 +1,207 @@
+# situation.py — 카메라로 본 "지금 상황" 정리: 자리에 있는지, 얼마나 앉아 있었는지, 표정(웃음·졸음·하품)
+# vision.py가 매 프레임 update()를 부르고, 일이 생기면 notify(종류, 문장, 사진 경로)로 알림 (→ 텔레그램)
+# 모든 이벤트는 lifelog/날짜.csv 에 남김 (라이프로깅)
+#
+# 표정은 MediaPipe FaceMesh 랜드마크의 비율로 판단. 사람마다 생김새가 달라서
+# "평소 값"(baseline, 최근 값들의 중앙값)과 비교해 얼마나 달라졌는지로 판단
+
+import os, time, threading, collections, statistics
+from datetime import datetime, date
+import cv2
+from config import *
+
+# FaceMesh 랜드마크 번호
+EYE_L  = (159, 145, 33, 133)     # 위, 아래, 바깥 끝, 안쪽 끝
+EYE_R  = (386, 374, 263, 362)
+MOUTH  = (61, 291, 13, 14)       # 왼쪽 끝, 오른쪽 끝, 윗입술 안쪽, 아랫입술 안쪽
+CHEEK  = (234, 454)              # 얼굴 너비
+VERT   = (10, 152)               # 이마 위 ~ 턱 끝 (얼굴 높이)
+NOSE   = 1                       # 코끝
+
+def _d(a, b):
+    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+def face_features(lm, w, h):
+    # 랜드마크 → 표정 지표 (모두 얼굴 크기에 대한 비율이라 거리와 무관)
+    p = lambda i: (lm.landmark[i].x * w, lm.landmark[i].y * h)
+    eye = lambda e: _d(p(e[0]), p(e[1])) / max(_d(p(e[2]), p(e[3])), 1e-6)
+    mw  = _d(p(MOUTH[0]), p(MOUTH[1]))
+    fh  = max(_d(p(VERT[0]), p(VERT[1])), 1e-6)
+    lip_y    = (p(MOUTH[2])[1] + p(MOUTH[3])[1]) / 2
+    eye_y    = (p(EYE_L[2])[1] + p(EYE_L[3])[1] + p(EYE_R[2])[1] + p(EYE_R[3])[1]) / 4
+    chin_y   = p(VERT[1])[1]
+    corner_y = (p(MOUTH[0])[1] + p(MOUTH[1])[1]) / 2
+    return {
+        "eye":   (eye(EYE_L) + eye(EYE_R)) / 2,                 # 눈 뜬 정도 (세로/가로)
+        "open":  _d(p(MOUTH[2]), p(MOUTH[3])) / max(mw, 1e-6),  # 입 벌림 (세로/가로)
+        "width": mw / max(_d(p(CHEEK[0]), p(CHEEK[1])), 1e-6),  # 입 너비 / 얼굴 너비
+        "lift":  (lip_y - corner_y) / fh,                       # 입꼬리가 입술 가운데보다 올라간 정도
+        "pitch": (p(NOSE)[1] - eye_y) / max(chin_y - eye_y, 1e-6),  # 코끝이 눈~턱 사이 어디쯤인지. 고개를 숙이면 커짐
+    }
+
+def fmt_dur(sec):
+    sec = int(sec)
+    h, m = sec // 3600, sec % 3600 // 60
+    if h:
+        return f"{h}시간 {m}분"
+    return f"{m}분" if m else f"{sec}초"
+
+class Hold:
+    # 조건이 sec초 이상 계속되면 True. 처음 True가 되는 순간 rising=True
+    def __init__(self, sec):
+        self.sec, self.t0, self.on = sec, None, False
+
+    def update(self, cond, now):
+        self.t0 = (self.t0 or now) if cond else None
+        on = self.t0 is not None and now - self.t0 >= self.sec
+        rising, self.on = on and not self.on, on
+        return rising
+
+class Situation:
+    def __init__(self, notify=None):
+        self.lock   = threading.Lock()
+        self.notify = notify or (lambda kind, text, photo=None: None)
+        self.present, self.since, self.last_face, self.away_since = False, None, 0.0, None
+        self.next_remind = None
+        self.base   = {}                       # 평소 값 (최근 표정 지표의 중앙값)
+        self.hist   = collections.deque(maxlen=BASE_SAMPLES)
+        self.feats  = None
+        self.expr   = "-"
+        self.smile, self.closed, self.yawn = Hold(SMILE_HOLD), Hold(DROWSY_SEC), Hold(YAWN_SEC)
+        self.yawns  = collections.deque()
+        self.sent   = {}                       # 알림 종류별 마지막 전송 시각 (쿨다운)
+        self._new_day(date.today())
+
+    def _new_day(self, d):
+        self.day = d
+        self.today = {"sit_sec": 0.0, "sessions": 0, "smiles": 0, "yawns": 0, "drowsy": 0}
+
+    # ── 기록·알림 ──
+    def _log(self, event, detail=""):
+        os.makedirs(LIFELOG_DIR, exist_ok=True)
+        path = os.path.join(LIFELOG_DIR, f"{self.day.isoformat()}.csv")
+        new = not os.path.exists(path)
+        with open(path, "a", encoding="utf-8") as f:
+            if new:
+                f.write("time,event,detail\n")
+            f.write(f"{datetime.now():%H:%M:%S},{event},{detail}\n")
+        print(f"[상황] {event} {detail}")
+
+    def _cooled(self, kind, now):
+        if now - self.sent.get(kind, -1e9) < COOLDOWN_MIN.get(kind, 0) * 60:
+            return False
+        self.sent[kind] = now
+        return True
+
+    def _save_photo(self, raw, tag):
+        folder = os.path.join(LIFELOG_DIR, "photos")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, f"{tag}_{datetime.now():%Y%m%d_%H%M%S}.jpg")
+        cv2.imwrite(path, raw)
+        return path
+
+    # ── 매 프레임 ──
+    def update(self, now, face_seen, feats, raw):
+        with self.lock:
+            if date.today() != self.day:
+                if self.present:                      # 자정을 넘기면 오늘 기록은 새로 시작
+                    self.today["sit_sec"] += now - self.since
+                    self.since = now
+                self._new_day(date.today())
+            self._presence(now, face_seen)
+            if self.present and feats:
+                self._expression(now, feats, raw)
+            elif not face_seen:
+                self.expr = "-"
+
+    def _presence(self, now, face_seen):
+        if face_seen:
+            self.last_face = now
+            if not self.present:
+                self.present, self.since = True, now
+                self.next_remind = now + SIT_REMIND_MIN * 60
+                self.today["sessions"] += 1
+                away = f" ({fmt_dur(now - self.away_since)} 만에 돌아옴)" if self.away_since else ""
+                self._log("ARRIVE", away.strip(" ()"))
+                self.notify("ARRIVE", f"👋 자리에 앉았어요{away}. 오늘 {self.today['sessions']}번째예요.")
+        elif self.present and now - self.last_face > AWAY_SEC:
+            dur = self.last_face - self.since
+            self.present, self.away_since = False, self.last_face
+            self.today["sit_sec"] += dur
+            self._log("LEAVE", f"{int(dur)}s")
+            self.notify("LEAVE", f"🚶 자리를 떠났어요. 이번에 {fmt_dur(dur)} 앉아 있었어요. "
+                                 f"오늘 합계 {fmt_dur(self.today['sit_sec'])}.")
+        if self.present and now >= self.next_remind:
+            self.next_remind += SIT_REMIND_MIN * 60
+            self._log("SIT_LONG", f"{int(now - self.since)}s")
+            self.notify("SIT_LONG", f"🧘 {fmt_dur(now - self.since)}째 앉아 있어요. 잠깐 일어나서 스트레칭 어때요?")
+
+    def _expression(self, now, f, raw):
+        self.feats = f
+        # 평소 값 = 최근 BASE_SAMPLES개의 중앙값. 표정은 잠깐씩이라 중앙값에 거의 안 섞이고,
+        # 처음에 이상한 값이 들어가도 시간이 지나면 저절로 바로잡힘
+        self.hist.append(f)
+        if len(self.hist) < 30:
+            self.expr = "calibrating"
+            return
+        b = self.base = {k: statistics.median(h[k] for h in self.hist) for k in f}
+
+        facing  = abs(f["pitch"] - b["pitch"]) < PITCH_TOL      # 고개를 숙이거나 들면 눈·입 모양이 달라 보여 착각함
+        smiling = f["width"] > b["width"] * SMILE_WIDTH and f["lift"] > b["lift"] + SMILE_LIFT and facing
+        closed  = f["eye"] < b["eye"] * EYES_CLOSED and facing
+        yawning = f["open"] > YAWN_MOUTH
+
+        if self.smile.update(smiling, now):
+            self.today["smiles"] += 1
+            self._log("SMILE")
+            if self._cooled("SMILE", now):
+                self.notify("SMILE", "😊 웃는 순간을 찍었어요!", self._save_photo(raw, "smile"))
+        if self.closed.update(closed, now):
+            self.today["drowsy"] += 1
+            self._log("DROWSY")
+            if self._cooled("DROWSY", now):
+                self.notify("DROWSY", "😴 눈이 자꾸 감기는 것 같아요. 잠깐 쉬었다 할까요?")
+        if self.yawn.update(yawning, now):
+            self.today["yawns"] += 1
+            self.yawns.append(now)
+            self._log("YAWN")
+            while self.yawns and now - self.yawns[0] > YAWN_ALERT_MIN * 60:
+                self.yawns.popleft()
+            if len(self.yawns) >= YAWN_ALERT_N and self._cooled("YAWNS", now):
+                self.notify("YAWNS", f"🥱 최근 {YAWN_ALERT_MIN}분 동안 하품을 {len(self.yawns)}번 했어요. 환기 한번 해요.")
+
+        self.expr = ("YAWN" if self.yawn.on else "DROWSY" if self.closed.on else
+                     "SMILE" if self.smile.on else "NEUTRAL")
+
+    # ── 조회 (텔레그램·/status·HUD) ──
+    def summary(self):
+        with self.lock:
+            now = time.time()
+            sit = now - self.since if self.present else 0.0
+            return {"present": self.present, "sitting_sec": int(sit),
+                    "away_sec": int(now - self.away_since) if not self.present and self.away_since else None,
+                    "expression": self.expr,
+                    "feats": {k: round(v, 3) for k, v in (self.feats or {}).items()},
+                    "base":  {k: round(v, 3) for k, v in self.base.items()},
+                    "today": dict(self.today, sit_sec=int(self.today["sit_sec"] + sit))}
+
+    def summary_text(self):
+        s = self.summary()
+        t = s["today"]
+        expr = {"SMILE": "웃는 중 😊", "DROWSY": "졸린 듯 😴", "YAWN": "하품 중 🥱", "NEUTRAL": "무표정",
+                "calibrating": "표정 학습 중", "-": "안 보임"}[s["expression"]]
+        if s["present"]:
+            now_line = f"지금 자리에 있어요 · 앉은 지 {fmt_dur(s['sitting_sec'])} · 표정: {expr}"
+        elif s["away_sec"] is not None:
+            now_line = f"자리를 비운 지 {fmt_dur(s['away_sec'])} 됐어요"
+        else:
+            now_line = "아직 오늘 자리에 앉은 적이 없어요"
+        return (f"{now_line}\n"
+                f"오늘: 앉은 시간 {fmt_dur(t['sit_sec'])} ({t['sessions']}번) · "
+                f"웃음 {t['smiles']} · 하품 {t['yawns']} · 졸음 {t['drowsy']}")
+
+    def today_log(self, last=10):
+        path = os.path.join(LIFELOG_DIR, f"{self.day.isoformat()}.csv")
+        if not os.path.exists(path):
+            return []
+        return open(path, encoding="utf-8").read().splitlines()[1:][-last:]

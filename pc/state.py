@@ -6,6 +6,7 @@ class State:
     def __init__(self):
         self.lock     = threading.Lock()
         self.frame    = None      # HUD까지 그린 최신 화면 (웹 스트리밍용)
+        self.raw      = None      # HUD 없는 최신 화면 (텔레그램 /photo 용)
         self.cam_name = ""        # 열린 카메라 이름. 비어 있으면 카메라 없음 → 짐벌을 움직이지 않음
         self.face     = None      # (dx, dy, 프레임 도착 시각) — 가장 큰 얼굴 중심의 화면 가운데 기준 픽셀 오차
         self.gesture  = None      # (제스처 "WAVE"/"V", 시각) — 가장 최근 제스처

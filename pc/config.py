@@ -1,5 +1,5 @@
 # config.py — 조절 가능한 값 전부. 하드웨어를 바꾸거나 움직임을 다듬을 때는 이 파일만 고치면 됨
-# 환경 변수로 덮어쓸 수 있는 값: PREFER_CAM, CAM_INDEX, PICO_PORT, PORT
+# 환경 변수로 덮어쓸 수 있는 값: PREFER_CAM, CAM_INDEX, PICO_PORT, PORT, TRACK_LOG, SIT_REMIND_MIN, TELEGRAM_TOKEN
 
 import os
 
@@ -7,14 +7,15 @@ import os
 PREFER_CAM = os.environ.get("PREFER_CAM", "WEBCAM")  # macOS: 이름에 이 문자열이 들어간 카메라만 엶 (없으면 다시 나타날 때까지 대기)
 CAM_INDEX  = os.environ.get("CAM_INDEX")             # 지정하면 이름 대신 이 번호의 카메라를 엶 (Windows/Linux, 또는 이름으로 못 찾을 때)
 W, H       = 640, 480
-HFOV_DEG   = 70.0     # 웹캠 가로 화각(대략) — 화면상 픽셀 오차를 각도로 바꿀 때 사용
-VFOV_DEG   = 52.0     # 웹캠 세로 화각(대략)
+HFOV_DEG   = 66.0     # 웹캠 가로 화각(ABKO APC480, pc/tools/measure_fov.py로 측정) — 화면상 픽셀 오차를 각도로 바꿀 때 사용
+VFOV_DEG   = 32.0     # 실효 세로 화각(측정). 틸트 축에서 카메라가 떨어져 있어 각도당 화면 이동이 커서 실제 화각보다 작게 나옴
 CAM_LAT    = 0.1      # 카메라가 찍은 순간부터 PC에 프레임이 도착하기까지(대략, 초)
 OPEN_GRACE = 6.0      # 카메라 프로세스를 띄운 뒤 첫 프레임까지 기다리는 시간(초)
 LOST_SEC   = 0.5      # 프레임이 이만큼 안 오면 끊긴 것으로 보고 카메라 프로세스를 다시 띄움(초)
 RETRY_DELAY = 0.5     # 끊긴 뒤 다시 열기 전 대기(초)
 
 # ── Pico / 서보 ────────────────────────────────────────────────────────
+TRACK_LOG = os.environ.get("TRACK_LOG")   # 지정하면 제어 루프의 매 틱(20ms)을 이 CSV 파일에 기록 (분석용)
 PICO_PORT = os.environ.get("PICO_PORT")   # 없으면 Raspberry Pi 제조사 ID(VID 0x2E8A)로 자동 탐지
 BAUD      = 115200
 PAN_MIN, PAN_MAX   = 20, 160              # ↓ pico/main.py의 같은 이름 값과 반드시 같게
@@ -26,13 +27,16 @@ MODEL_TICK   = 0.02                       # pico/main.py의 TICK_MS(20ms)와 같
 
 # ── 방향 (짐벌을 다시 조립하면 확인) ──────────────────────────────────
 PAN_DIR  = -1   # 짐벌이 얼굴 반대쪽으로 좌우 이동하면 부호를 바꿈
-TILT_DIR = 1    # 짐벌이 얼굴 반대쪽으로 위아래 이동하면 부호를 바꿈. 동작(끄덕임 등)의 "아래" 방향도 이 값을 따름
+TILT_DIR = -1   # 짐벌이 얼굴 반대쪽으로 위아래 이동하면 부호를 바꿈. 동작(끄덕임 등)의 "아래" 방향도 이 값을 따름
 
 # ── 얼굴 추적 ──────────────────────────────────────────────────────────
 TRACKING     = True
 TRACK_K      = 0.8    # 찍힌 순간 오차 중 한 번에 보정할 비율. 목표를 지나치면 0.6으로
 DEADZONE_DEG = 2.0    # 이보다 작은 오차는 무시
+DEADZONE_FRAC = 0.3    # 얼굴 중심이 화면 중심에서 (반폭·반높이의) 이 비율 안이면 안 움직임. 0.3 = 가로 ±96px, 세로 ±72px. 시야를 더 쓰려면 올림(0.5까지)
+TRACK_INTERVAL = 0.0  # 얼굴 위치를 목표에 반영하는 최소 간격(초). 0이면 매 프레임. 늘리면 짐벌이 도착할 시간을 주고 다음 보정
 FACE_MAX_AGE = 0.5    # 이보다 오래된 얼굴 감지는 무시(초)
+FACE_MIN_PX  = 50     # 얼굴 상자 너비가 이보다 작으면 무시(px). 책상 앞 사람은 보통 100px 이상, 멀리 있는 사람·물건은 20~30px
 HAND_EVERY   = 2      # 손 인식을 몇 프레임마다 할지 (CPU 절약)
 
 # ── 모드 전환: TRACK(추적) / ANIM(제스처 동작) / SEARCH(두리번) ──────
@@ -52,6 +56,29 @@ CIRCLE_R, CIRCLE_PERIOD, CIRCLE_TURNS = 15.0, 1.0, 2    # 흔들기 → 원 돌�
 NOD_AMP, NOD_PERIOD, NOD_COUNT        = 15.0, 0.6, 2    # 브이 → 끄덕임: 숙이는 각도, 한 번 시간, 횟수
 SEARCH_PAN,  SEARCH_PAN_PERIOD        = 30.0, 5.0       # 두리번: 좌우 폭, 왕복 시간
 SEARCH_TILT, SEARCH_TILT_PERIOD       = 5.0, 3.3        #         위아래 폭 (주기를 어긋나게 해 자연스럽게)
+
+# ── 상황 파악: 자리·앉은 시간·표정 (situation.py) ─────────────────────
+MESH_EVERY     = 2      # 표정용 얼굴 랜드마크(MediaPipe FaceMesh)를 몇 프레임마다 할지. 손 인식과 번갈아 실행
+AWAY_SEC       = 15.0   # 얼굴이 이만큼 안 보이면 자리를 떠난 것으로 봄(초). 짐벌이 두리번거리는 시간보다 길게
+SIT_REMIND_MIN = float(os.environ.get("SIT_REMIND_MIN", 50))   # 이만큼 계속 앉아 있으면 스트레칭 알림, 이후 같은 간격으로 반복(분)
+BASE_SAMPLES   = 300    # 평소 표정 값을 최근 몇 개 표본의 중앙값으로 잡을지 (MESH_EVERY=2, 30fps면 약 20초)
+SMILE_WIDTH    = 1.08   # 입 너비가 평소의 이 배 이상이고
+SMILE_LIFT     = 0.012  # 입꼬리가 평소보다 얼굴 높이의 이만큼 이상 올라가면 웃음
+SMILE_HOLD     = 0.8    # 웃음을 이만큼 유지해야 인정(초)
+EYES_CLOSED    = 0.7    # 눈 뜬 정도가 평소의 이 배 아래면 감은 것 (측정: 뜸 0.35~0.45, 감음 0.25 전후)
+DROWSY_SEC     = 2.0    # 눈을 이만큼 계속 감고 있으면 졸음 (깜빡임은 0.1~0.4초)
+PITCH_TOL      = 0.08   # 고개 각도(코끝 위치)가 평소와 이만큼 넘게 다르면 눈 감음을 세지 않음 (숙여서 키보드·폰을 볼 때)
+YAWN_MOUTH     = 0.55   # 입 벌림(세로/가로)이 이보다 크면 하품 후보 (말할 때는 0.2~0.4)
+YAWN_SEC       = 1.2    # 그 상태가 이만큼 계속되면 하품
+YAWN_ALERT_N, YAWN_ALERT_MIN = 3, 10   # 최근 10분에 하품 3번이면 알림
+COOLDOWN_MIN   = {"SMILE": 5, "DROWSY": 10, "YAWNS": 15}   # 같은 알림을 다시 보내기 전 최소 간격(분)
+LIFELOG_DIR    = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lifelog")   # 날짜별 이벤트 CSV + 웃음 사진
+
+# ── 텔레그램 봇 (telegram_bot.py) ─────────────────────────────────────
+# 토큰: 환경 변수 TELEGRAM_TOKEN, 또는 pc/telegram_token.txt 첫 줄 (git에 올라가지 않음). 없으면 봇 꺼짐
+_TOKEN_FILE    = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_token.txt")
+TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN") or (open(_TOKEN_FILE).read().strip() if os.path.exists(_TOKEN_FILE) else "")
+TELEGRAM_CHAT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "telegram_chat.txt")   # 처음 /start 보낸 대화방 = 주인. 알림은 여기로만
 
 # ── 웹 / 화면 ──────────────────────────────────────────────────────────
 PORT         = int(os.environ.get("PORT", 5001))

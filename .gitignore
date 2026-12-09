@@ -20,3 +20,8 @@ pico/main_before_upload.py
 pc/tracker.py
 pc/frame_test.py
 pc/scan_cameras.py
+
+# 텔레그램 봇 비밀값·대화방, 라이프로그 기록 (개인 정보)
+pc/telegram_token.txt
+pc/telegram_chat.txt
+pc/lifelog/

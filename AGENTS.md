@@ -32,10 +32,15 @@ Run every command from the repository root. Always use `.venv/bin/python` (Windo
 | "Left/right (up/down) is reversed" / moves away from the face | Sign of `PAN_DIR` / `TILT_DIR` in `pc/config.py` |
 | "Too slow to follow" | Raise `TRACK_K` (max 0.9). Beyond that, raise `STIFF` in `pico/main.py` + sync config + upload firmware |
 | "Overshoots and comes back / wobbles" | Lower `TRACK_K` (0.6), or raise `CAM_LAT` (0.15) |
+| "Corrects again before it arrives" (heavy head, slow servo) | Raise `TRACK_INTERVAL` (seconds between face samples used for tracking; 0 = every frame) |
 | "Choppy" | Lower `STIFF` (12). If it is choppy even with smooth commands, it is mechanical — code cannot fix it |
 | "Make the circle / nod bigger (faster)" | `CIRCLE_*`, `NOD_*` |
 | "Starts looking around too soon (late)" | `SEARCH_AFTER` |
 | "Use another camera instead of the webcam" | Environment variable `PREFER_CAM` or `CAM_INDEX` |
+| "Keeps moving even though my face is still" / "doesn't use the whole view" | Raise `DEADZONE_FRAC` (0.3 → 0.4–0.5). Also check `HFOV_DEG`/`VFOV_DEG` match the camera |
+| New camera, or overshoots on one axis only | Run `pc/tools/measure_fov.py` (app stopped, nobody in view) and set `HFOV_DEG`/`VFOV_DEG` |
+| "Locks onto things in the background" | Raise `FACE_MIN_PX` |
+| Webcam connected but no picture | `pc/tools/cam_check.py`; frame drops at certain angles: `pc/tools/move_cam_test.py` (cable) |
 
 ## Verification
 
