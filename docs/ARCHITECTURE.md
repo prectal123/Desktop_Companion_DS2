@@ -6,16 +6,20 @@
 [webcam] ─USB─▶ camera_worker.py (child process) ─raw frames (stdout)─▶ devices.CamReader
                                                                           │
   app.py ─┬─ vision_loop  (vision.py)  : face/hand recognition, gestures, HUD ─┤
+          │        └─▶ Situation (situation.py): presence, expressions ─▶ lifelog/<date>.csv + smile photos
+          │                 └─ notify() ─▶ TelegramBot (telegram_bot.py) ─HTTPS─▶ Telegram chat
           │                                         │ State (state.py)    │
           ├─ control_loop (control.py) : mode decision, target angle ◀────┘
           │        │ "P90.4,T85.2\n" (USB serial, 115200)
           │        ▼
           │   devices.PicoLink ─USB─▶ [Pico] pico/main.py : spring every 20 ms → servo PWM (GP14, GP15)
-          └─ Flask : / (page), /video (MJPEG), /status (JSON), /snap (save snapshot)
+          └─ Flask : / (dashboard, web/index.html), /video (MJPEG), /status, /snap,
+                     /api/now, /api/day/<date>, /api/month/<y>/<m>, /photo/<kind>/<name>
+                     (day and month data come from diary.py, which reads lifelog/)
 ```
 
 - Two processes (app.py, camera_worker.py) + the Pico
-- Threads inside app.py: vision_loop, control_loop, Flask request handling, CamReader reader
+- Threads inside app.py: vision_loop, control_loop, Flask request handling, CamReader reader, Telegram polling and sending
 - Threads exchange values through a single `State` object (vision writes, control reads)
 
 ## Responsibilities by file
@@ -28,6 +32,11 @@
 | `vision.py` | Face (YuNet) and hand (MediaPipe) recognition, on-screen display | Recognizing something new, HUD |
 | `devices.py` | Camera process and Pico serial connections, auto-reconnect | How hardware is connected |
 | `camera_worker.py` | Opens one camera and streams frames | Camera selection rules |
+| `situation.py` | Presence (arrive/leave), sitting time, expressions (smile, drowsy, yawn) → events, log, notifications | Expression rules, notification text |
+| `diary.py` | Reads the log → daily record, sessions, photos, month calendar, the day sentence and condition message (`note()`) | Dashboard numbers and wording |
+| `telegram_bot.py` | Telegram notifications and commands (`/status`, `/photo`, `/today`, `/yesterday`) | Bot commands and replies |
+| `web/index.html` | Dashboard page (plain HTML/CSS/JS, no build step) | Look of the dashboard |
+| `app.py` | Starts threads, web routes | New page or API |
 | `pico/main.py` | Receives commands, spring motion, servo PWM | Servo pins, pulse widths |
 
 ## Serial protocol (PC → Pico)
@@ -53,7 +62,8 @@
 
 - During ANIM, tracking and gestures are ignored. For `GESTURE_COOLDOWN` s afterwards, new gestures are ignored
 - Holding a V sign triggers only once (lower the hand and raise it again to repeat)
-- While the camera is disconnected (`st.cam_name == ""`), nothing moves
+- While the camera or the Pico is disconnected, nothing moves
+- Edge exit: if the last face was outside `EXIT_FRAC` of the half frame and is gone for `EXIT_AFTER` s, the target turns further that way by `EXIT_FOLLOW_FOV` × FOV (from the pose when that frame was captured), and the next SEARCH is centered there
 
 ## Delay-compensated tracking
 
@@ -69,3 +79,20 @@
    - Offsets should start and end at 0 to stay smooth (see `_ramp`)
    - A back-and-forth shorter than 0.3 s gets heavily shrunk by the Pico spring
 4. Put size and speed constants in `config.py`
+
+## Life log and daily record
+
+- `situation.py` writes one CSV per day: `pc/lifelog/YYYY-MM-DD.csv` with columns `time,event,detail`
+  - Events: `ARRIVE` (detail: how long you were away), `LEAVE` (detail: seconds seated, e.g. `123s`), `SIT_LONG`, `SMILE`, `DROWSY`, `YAWN`
+  - Smile photos: `pc/lifelog/photos/smile_YYYYMMDD_HHMMSS.jpg`; manual snapshots: `pc/snapshots/snap_YYYYMMDD_HHMMSS.jpg`
+  - All of this is personal data and git-ignored
+- `diary.py` rebuilds each day from the CSV, so totals survive restarts
+  - Sessions = ARRIVE → LEAVE pairs (LEAVE is logged `AWAY_SEC` after the face was last seen; that delay is subtracted). An ARRIVE without a LEAVE (app was stopped) ends at the last event before the next ARRIVE; today's open session ends now
+  - "Work time" = total seated time (face visible), not actual work
+  - `note()` picks one message by priority: no record → tired (drowsy + yawns ≥ `NOTE_TIRED_N` and more than half the smiles) → no break (`NOTE_NO_BREAK_H`) → long day (`NOTE_LONG_WORK_H`, with or without smiles) → many smiles (`NOTE_SMILES`) → late night (`NOTE_LATE_HOUR`) → short visit → calm day
+- Web API (all JSON, read-only except `/snap`)
+  - `/api/now`: present, sitting_sec, away_sec, expression, mode, camera, pico, telegram
+  - `/api/day/<YYYY-MM-DD>`: work_sec, sessions, smiles, drowsy, yawns, first/last, segments `[[start_sec, end_sec]]`, events, photos, sentence, note `{tone, title, text}`
+  - `/api/month/<y>/<m>`: days with a record → `{work_sec, smiles}`
+  - `/photo/<smile|snap>/<file name>`: only names matching the photo pattern are served
+- The web server listens on all interfaces (port 5001): anyone on the same network can see the live view and photos

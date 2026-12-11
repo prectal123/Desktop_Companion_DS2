@@ -7,8 +7,8 @@ import os
 PREFER_CAM = os.environ.get("PREFER_CAM", "WEBCAM")  # macOS: 이름에 이 문자열이 들어간 카메라만 엶 (없으면 다시 나타날 때까지 대기)
 CAM_INDEX  = os.environ.get("CAM_INDEX")             # 지정하면 이름 대신 이 번호의 카메라를 엶 (Windows/Linux, 또는 이름으로 못 찾을 때)
 W, H       = 640, 480
-HFOV_DEG   = 66.0     # 웹캠 가로 화각(ABKO APC480, pc/tools/measure_fov.py로 측정) — 화면상 픽셀 오차를 각도로 바꿀 때 사용
-VFOV_DEG   = 32.0     # 실효 세로 화각(측정). 틸트 축에서 카메라가 떨어져 있어 각도당 화면 이동이 커서 실제 화각보다 작게 나옴
+HFOV_DEG   = 30.0     # 웹캠 가로 화각(ABKO APC480, 사용자 실측 약 30°) — 화면상 픽셀 오차를 각도로 바꿀 때 사용
+VFOV_DEG   = 23.0     # 세로 화각: 가로 30°에서 4:3 비율로 계산. 추적이 위아래로 넘치면 pc/tools/measure_fov.py로 실측
 CAM_LAT    = 0.1      # 카메라가 찍은 순간부터 PC에 프레임이 도착하기까지(대략, 초)
 OPEN_GRACE = 6.0      # 카메라 프로세스를 띄운 뒤 첫 프레임까지 기다리는 시간(초)
 LOST_SEC   = 0.5      # 프레임이 이만큼 안 오면 끊긴 것으로 보고 카메라 프로세스를 다시 띄움(초)
@@ -27,7 +27,7 @@ MODEL_TICK   = 0.02                       # pico/main.py의 TICK_MS(20ms)와 같
 
 # ── 방향 (짐벌을 다시 조립하면 확인) ──────────────────────────────────
 PAN_DIR  = -1   # 짐벌이 얼굴 반대쪽으로 좌우 이동하면 부호를 바꿈
-TILT_DIR = -1   # 짐벌이 얼굴 반대쪽으로 위아래 이동하면 부호를 바꿈. 동작(끄덕임 등)의 "아래" 방향도 이 값을 따름
+TILT_DIR = 1    # 짐벌이 얼굴 반대쪽으로 위아래 이동하면 부호를 바꿈. 동작(끄덕임 등)의 "아래" 방향도 이 값을 따름
 
 # ── 얼굴 추적 ──────────────────────────────────────────────────────────
 TRACKING     = True
@@ -41,6 +41,9 @@ HAND_EVERY   = 2      # 손 인식을 몇 프레임마다 할지 (CPU 절약)
 
 # ── 모드 전환: TRACK(추적) / ANIM(제스처 동작) / SEARCH(두리번) ──────
 SEARCH_AFTER      = 2.0   # 얼굴을 이만큼 못 보면 두리번 시작(초)
+EXIT_FRAC         = 0.6   # 마지막으로 본 얼굴이 화면 중심에서 (반폭·반높이의) 이 비율 밖이었으면 "가장자리로 나갔다"고 봄
+EXIT_AFTER        = 0.3   # 가장자리에서 얼굴이 이만큼 안 보이면 나간 쪽으로 따라감(초). 감지가 잠깐 끊기는 것과 구분
+EXIT_FOLLOW_FOV   = 1.0   # 나간 쪽으로 화각의 이 비율만큼 더 돌림 (가로 30°면 30°). 그 자리를 중심으로 두리번
 HAND_HOLDS_SEARCH = 1.0   # 손이 최근 이만큼 안에 보였으면 두리번하지 않음 (손에 얼굴이 가렸을 수 있음)
 GESTURE_COOLDOWN  = 1.0   # 동작이 끝난 뒤 이만큼은 새 제스처 무시(초)
 
@@ -73,6 +76,13 @@ YAWN_SEC       = 1.2    # 그 상태가 이만큼 계속되면 하품
 YAWN_ALERT_N, YAWN_ALERT_MIN = 3, 10   # 최근 10분에 하품 3번이면 알림
 COOLDOWN_MIN   = {"SMILE": 5, "DROWSY": 10, "YAWNS": 15}   # 같은 알림을 다시 보내기 전 최소 간격(분)
 LIFELOG_DIR    = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lifelog")   # 날짜별 이벤트 CSV + 웃음 사진
+
+# ── 하루 메시지 (diary.py note()): 대시보드 맨 위·텔레그램 /today 에 뜨는 한마디의 기준 ──
+NOTE_TIRED_N     = 4      # 졸음+하품이 이만큼 이상이면 "지쳐 보였어요"
+NOTE_LONG_WORK_H = 5.0    # 일한 시간이 이만큼(시간) 이상이면 "오래 버텼어요"
+NOTE_NO_BREAK_H  = 2.0    # 한 번에 이만큼(시간) 넘게 앉아 있었으면 "중간에 일어나요"
+NOTE_SMILES      = 10     # 웃음이 이만큼 이상이면 "많이 웃었어요"
+NOTE_LATE_HOUR   = 23     # 마지막 기록이 이 시각 이후면 "늦게까지"
 
 # ── 텔레그램 봇 (telegram_bot.py) ─────────────────────────────────────
 # 토큰: 환경 변수 TELEGRAM_TOKEN, 또는 pc/telegram_token.txt 첫 줄 (git에 올라가지 않음). 없으면 봇 꺼짐

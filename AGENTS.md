@@ -1,7 +1,8 @@
 # AGENTS.md — instructions for coding agents
 
-This repository is a face-tracking gimbal built from a webcam, a Raspberry Pi Pico and two servos. It moves real hardware, so follow the rules below.
-Human overview: README.md. Wiring and install: docs/SETUP.md. Structure: docs/ARCHITECTURE.md.
+This repository is a life-logging desk companion: a webcam on a 2-axis gimbal (Raspberry Pi Pico + two SG90 servos) follows the user's face and reacts to gestures; the PC logs presence and expressions, shows a daily record on a web dashboard (port 5001) and sends Telegram messages. It moves real hardware, so follow the rules below.
+Read in this order: README.md (what and how to run) → this file (rules) → docs/ARCHITECTURE.md (structure, data flow, life log, web API) → docs/SETUP.md (wiring: Pan GP14, Tilt GP15; install).
+Personal data is git-ignored and never to be committed or printed: `pc/telegram_token.txt`, `pc/telegram_chat.txt`, `pc/lifelog/`, `pc/snapshots/`.
 Code comments and terminal output are in Korean; `check_setup.py` lines start with `[OK]`, `[WARN]` or `[FAIL]`, followed by the item and, on failure, the fix.
 Reply to the user in the language they write in.
 
@@ -39,7 +40,10 @@ Run every command from the repository root. Always use `.venv/bin/python` (Windo
 | "Use another camera instead of the webcam" | Environment variable `PREFER_CAM` or `CAM_INDEX` |
 | "Keeps moving even though my face is still" / "doesn't use the whole view" | Raise `DEADZONE_FRAC` (0.3 → 0.4–0.5). Also check `HFOV_DEG`/`VFOV_DEG` match the camera |
 | New camera, or overshoots on one axis only | Run `pc/tools/measure_fov.py` (app stopped, nobody in view) and set `HFOV_DEG`/`VFOV_DEG` |
+| "Loses me when I lean out of frame" / "follows too far after I leave" | `EXIT_FOLLOW_FOV` (how far it keeps turning, fraction of FOV), `EXIT_FRAC` (how close to the edge counts as leaving), `EXIT_AFTER` |
 | "Locks onto things in the background" | Raise `FACE_MIN_PX` |
+| Dashboard wording / colors | `pc/web/index.html` (text, CSS variables at the top); the day sentence is `sentence()` and the condition message is `note()` in `pc/diary.py` (thresholds `NOTE_*` in config) |
+| Telegram message wording | Notification text in `pc/situation.py`, command replies in `pc/telegram_bot.py` |
 | Webcam connected but no picture | `pc/tools/cam_check.py`; frame drops at certain angles: `pc/tools/move_cam_test.py` (cable) |
 
 ## Verification
@@ -47,7 +51,7 @@ Run every command from the repository root. Always use `.venv/bin/python` (Windo
 `GET /status` while `app.py` is running:
 
 ```json
-{"camera": "HD 4MP WEBCAM", "pico": "connected: /dev/cu.usbmodem1401", "pico_connected": true,
+{"camera": "ABKO APC480 SD WEBCAM", "pico": "connected: /dev/cu.usbmodem1401", "pico_connected": true,
  "mode": "TRACK", "gesture": null, "pan": 92.3, "tilt": 88.0,
  "face_dx": -12, "face_dy": 5, "face_age": 0.04}
 ```
@@ -62,5 +66,6 @@ Run every command from the repository root. Always use `.venv/bin/python` (Windo
 | `pan`, `tilt` | Target angles sent to the Pico. Stuck at 20/160 or 30/150 means a reversed direction sign or a misaligned horn |
 
 - Direction check: log `/status` every 0.25 s for a few seconds and see whether `pan` moves when the face error (`face_dx`) grows, and the error then shrinks. If the error only grows and `pan` runs to a limit, the `PAN_DIR` sign is reversed
-- If you can open the live view (http://localhost:5001) in a browser, check the `Mode:` label at the top right and the face box
+- If you can open the dashboard (http://localhost:5001) in a browser, check the `Mode:` label and face box in the live view
+- Dashboard and daily record without hardware: `from app import app; app.run(port=5002)` from `pc/` serves the web pages only (no camera or servo threads)
 - Checks without hardware: `python -m py_compile pc/*.py`, `check_setup.py --no-camera` (only the Pico item fails without a Pico)

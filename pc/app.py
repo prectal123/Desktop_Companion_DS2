@@ -1,14 +1,14 @@
 # app.py — 실행 파일. 카메라 루프(vision.py)와 제어 루프(control.py)를 띄우고 웹 서버를 엶
 # 실행: python app.py
-#   라이브 뷰  http://localhost:5001
+#   대시보드   http://localhost:5001  (라이브 화면 + 하루 기록·달력·사진, pc/web/index.html)
 #   상태 JSON  http://localhost:5001/status
 #   스냅샷     http://localhost:5001/snap  (snapshots/ 폴더에 저장)
 #   텔레그램 봇 pc/telegram_token.txt 가 있으면 켜짐 (상황 알림 + /status /photo /today)
 
 import os, time, threading
-from datetime import datetime
+from datetime import datetime, date
 import cv2
-from flask import Flask, Response, jsonify
+from flask import Flask, Response, jsonify, send_file, abort
 from config import PORT, SAVE_DIR
 from state import State
 from devices import PicoLink
@@ -16,6 +16,7 @@ from vision import vision_loop
 from control import control_loop
 from situation import Situation
 from telegram_bot import TelegramBot
+import diary
 
 st   = State()
 pico = PicoLink()
@@ -36,13 +37,37 @@ def mjpeg():
             yield b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + buf.tobytes() + b"\r\n"
         time.sleep(0.033)
 
+WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+
 @app.route("/")
 def index():
-    return """<html><body style="margin:0;background:#111;display:flex;flex-direction:column;align-items:center">
-    <h2 style="color:#eee;font-family:sans-serif">Desk Companion</h2>
-    <img src="/video" style="border:2px solid #333;border-radius:8px">
-    <a href="/snap" style="margin-top:12px;padding:8px 24px;background:#2a2;color:#fff;border-radius:6px;
-       text-decoration:none;font-family:sans-serif">📸 Snapshot</a></body></html>"""
+    return send_file(os.path.join(WEB_DIR, "index.html"))
+
+@app.route("/api/now")
+def api_now():
+    s = sit.summary()
+    return jsonify(present=s["present"], sitting_sec=s["sitting_sec"], away_sec=s["away_sec"],
+                   expression=s["expression"], mode=st.mode, camera=st.cam_name,
+                   pico=pico.ser is not None, telegram=bot.status)
+
+@app.route("/api/day/<d>")
+def api_day(d):
+    try:
+        day = date.fromisoformat(d)
+    except ValueError:
+        abort(400)
+    return jsonify(diary.day(day, sit.summary()))
+
+@app.route("/api/month/<int:y>/<int:m>")
+def api_month(y, m):
+    if not 1 <= m <= 12:
+        abort(400)
+    return jsonify(diary.month(y, m))
+
+@app.route("/photo/<kind>/<name>")
+def photo(kind, name):
+    path = diary.photo_path(kind, name)
+    return send_file(path, mimetype="image/jpeg", max_age=86400) if path else abort(404)
 
 @app.route("/video")
 def video():
@@ -55,8 +80,10 @@ def snap():
         return "no frame", 503
     os.makedirs(SAVE_DIR, exist_ok=True)
     path = os.path.join(SAVE_DIR, datetime.now().strftime("snap_%Y%m%d_%H%M%S.jpg"))
-    cv2.imwrite(path, frame)
-    return f"saved: {path}"
+    with st.lock:
+        raw = st.raw if st.raw is not None else frame
+    cv2.imwrite(path, raw)
+    return jsonify(saved=os.path.basename(path))
 
 @app.route("/status")
 def status():

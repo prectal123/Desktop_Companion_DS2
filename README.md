@@ -2,11 +2,21 @@
 
 **English** | [한국어](docs/ko/README.md) | [Русский](docs/ru/README.md) | [Қазақша](docs/kk/README.md)
 
-A 2-axis gimbal desk companion that turns its head to follow your face and reacts to hand gestures (product design project prototype).
+A desk companion that keeps you company while you work alone: a webcam on a 2-axis gimbal follows your face, reacts to hand gestures, notices how you are doing (smiles, drowsiness, long sitting) and keeps a gentle diary of your day — shown on an ivory web dashboard and sent to Telegram (product design project prototype).
 
 - The PC detects faces and hands in the webcam image and sends target angles to a Raspberry Pi Pico over USB serial
 - The Pico moves two SG90 servos (Pan = left/right, Tilt = up/down) smoothly
-- A live view is shown in the browser
+- The PC also logs presence and expressions, and turns them into a daily record ("오늘은 3번 웃었고, 2시간 10분 일했어요.")
+
+**Documents, in reading order** (enough for a person or an AI assistant to understand and run the whole project):
+
+| Document | What it answers |
+|---|---|
+| README.md (this file) | What it is, what it does, how to start |
+| [AGENTS.md](AGENTS.md) | Rules for anyone changing the code (hardware safety, settings that must stay in sync) and "user says X → change Y" |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the parts fit: processes, threads, data flow, modes, life log, web API |
+| [docs/SETUP.md](docs/SETUP.md) | Parts, wiring (pins), MicroPython, install on macOS / Windows / Linux |
+| [docs/DEMO_VIDEO.md](docs/DEMO_VIDEO.md) | Storyline for the 1-minute introduction video |
 
 | Situation | Reaction |
 |---|---|
@@ -14,13 +24,18 @@ A 2-axis gimbal desk companion that turns its head to follow your face and react
 | ✋ Open palm waved left and right | Turns its head in a circle twice → returns to where it was |
 | ✌️ V sign held for 0.6 s | Nods twice → returns to where it was |
 | Face lost for more than 2 s | Looks around in place → resumes following once a face is found |
+| Face leaves past the edge of the frame | Keeps turning that way by one field of view, then looks around there |
+| You smile / doze / yawn often / sit too long | Logs it; sends a Telegram message (smile photo, rest reminder) |
+| End of the day | Dashboard and `/today` show a summary and a message chosen from the day's condition |
 
-Tracking leaves the gimbal still while the face stays in the central zone (`DEADZONE_FRAC`), so small head movements and jitter in the face box do not move it. Faces narrower than `FACE_MIN_PX` (distant people, objects) are ignored. While the camera or the Pico is disconnected, tracking pauses and reconnects automatically.
+Tracking leaves the gimbal still while the face stays in the central zone (`DEADZONE_FRAC`), so small head movements and jitter in the face box do not move it. Faces narrower than `FACE_MIN_PX` (distant people, objects) are ignored. If the face disappears past the edge of the frame (`EXIT_FRAC`), the gimbal first turns further that way (`EXIT_FOLLOW_FOV` of the field of view) and looks around from there. While the camera or the Pico is disconnected, tracking pauses and reconnects automatically.
 
 ### Situation awareness and Telegram (optional)
 
 - `pc/situation.py` tracks presence (arrive / leave), sitting time and simple expressions (smile, drowsy, yawns) from MediaPipe FaceMesh, and writes a daily log to `pc/lifelog/` (not committed: personal data)
-- `pc/telegram_bot.py` sends these events to a Telegram chat and answers `/status`, `/photo`, `/today`. Put the bot token in `pc/telegram_token.txt` (or `TELEGRAM_TOKEN`); the first chat that sends `/start` becomes the owner. Both files are git-ignored. Without a token the bot is simply off
+- `pc/diary.py` turns the log into a daily record (time at the desk, smiles, sessions, photos). Totals are recomputed from the log, so they survive restarts
+- The dashboard at http://localhost:5001 (`pc/web/index.html`) shows a message chosen from the day's condition (many smiles, tired, long sitting without a break, late night … thresholds `NOTE_*` in `pc/config.py`), the live view, a one-line summary of the day ("오늘은 3번 웃었고, 2시간 10분 일했어요."), a timeline, a month calendar, the smile photos and the day's events. JSON: `/api/now`, `/api/day/<YYYY-MM-DD>`, `/api/month/<y>/<m>`. Anyone on the same network can open it, photos included
+- `pc/telegram_bot.py` sends these events to a Telegram chat and answers `/status`, `/photo`, `/today` (summary + today's latest smile photo), `/yesterday`. Put the bot token in `pc/telegram_token.txt` (or `TELEGRAM_TOKEN`); the first chat that sends `/start` becomes the owner. Both files are git-ignored. Without a token the bot is simply off
 - Expression thresholds are still being calibrated
 
 > Coding agents: read [AGENTS.md](AGENTS.md) first.
@@ -62,7 +77,7 @@ The Telegram token and chat (`pc/telegram_token.txt`, `pc/telegram_chat.txt`) ar
 .venv/bin/python pc/app.py
 ```
 
-- Live view: http://localhost:5001 (from another device on the same Wi‑Fi: `http://<this PC's IP>:5001`)
+- Dashboard (live view + daily record): http://localhost:5001 (from another device on the same Wi‑Fi: `http://<this PC's IP>:5001`)
 - Status JSON: http://localhost:5001/status
 - Stop: `Ctrl+C`
 
@@ -140,7 +155,7 @@ Translations of this README and SETUP: [한국어](docs/ko/) · [Русский]
 ```
 setup.sh              Creates the virtual environment (.venv) + installs packages
 pc/
-  app.py              Entry point: starts threads + web server (/, /video, /status, /snap)
+  app.py              Entry point: starts threads + web server (/, /video, /status, /snap, /api/*, /photo/*)
   config.py           Every tunable value (directions, speed, motion size, ports …)
   vision.py           Camera loop: face and hand recognition, gesture detection, on-screen display
   control.py          Control loop: mode switching (track / animate / search), delay compensation, sending to Pico
@@ -149,7 +164,9 @@ pc/
   camera_worker.py    Child process dedicated to the camera
   state.py            Values shared between threads
   situation.py        Presence, sitting time, expressions → events + daily log
+  diary.py            Daily record from the log: time at the desk, smiles, timeline, photos, calendar
   telegram_bot.py     Telegram notifications and commands
+  web/index.html      Dashboard page (ivory, minimal): live view + daily record
   yunet.onnx          Face detection model (OpenCV Zoo YuNet, MIT License)
   tools/
     check_setup.py    Environment and connection check

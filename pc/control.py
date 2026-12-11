@@ -1,6 +1,7 @@
 # control.py — 짐벌 제어 루프 (20ms마다)
 #   1) Pico와 똑같은 스프링 계산으로 짐벌이 지금 어디를 보는지 추정해 기록 (SpringModel)
 #   2) 모드 결정: 제스처 → ANIM, 얼굴 놓침 → SEARCH, 그 밖 → TRACK
+#      얼굴이 화면 가장자리로 나가 사라지면, 두리번 전에 먼저 나간 쪽으로 더 돌려 봄
 #   3) 목표 각도를 Pico로 전송
 # 지연 보정: 추적 목표 = "얼굴이 찍힌 순간의 짐벌 각도 + 오차 × TRACK_K"
 #           → 카메라·처리 지연이 있어도 같은 오차를 두 번 세지 않아 빠르게 움직여도 목표를 지나치지 않음
@@ -43,6 +44,7 @@ def control_loop(st, pico):
     anim      = None    # (동작 종류, 시작 시각, 시작 위치)
     look_home = (90.0, 90.0)   # 마지막으로 얼굴을 따라가던 위치. 두리번은 항상 여기를 중심으로 (끊겼다 붙을 때마다 중심이 밀리지 않게)
     anim_end  = 0.0
+    followed  = None    # 가장자리로 나간 얼굴을 따라간 감지의 프레임 시각 (한 번만 따라감)
     taken_evt = 0.0
     last      = time.time()
     log = open(TRACK_LOG, "w", buffering=1) if TRACK_LOG else None
@@ -105,6 +107,18 @@ def control_loop(st, pico):
                 if abs(ey) > DEADZONE_DEG and abs(dy) > DEADZONE_FRAC * H / 2:
                     st.tilt = clamp(t0 + TILT_DIR * TRACK_K * ey, TILT_MIN, TILT_MAX)
                 look_home = (st.pan, st.tilt)
+            elif face and face[2] != followed and now - face[2] > EXIT_AFTER and \
+                    (abs(face[0]) > EXIT_FRAC * W / 2 or abs(face[1]) > EXIT_FRAC * H / 2):
+                # 얼굴이 가장자리에서 사라짐 → 나간 쪽으로 조금 더 돌려서 찾음. 두리번도 그 자리를 중심으로
+                dx, dy, t_frame = face
+                followed = t_frame
+                p0, t0 = pose_at(hist, t_frame - CAM_LAT)
+                if abs(dx) > EXIT_FRAC * W / 2:
+                    st.pan = clamp(p0 + PAN_DIR * (1 if dx > 0 else -1) * EXIT_FOLLOW_FOV * HFOV_DEG, PAN_MIN, PAN_MAX)
+                if abs(dy) > EXIT_FRAC * H / 2:
+                    st.tilt = clamp(t0 + TILT_DIR * (1 if dy > 0 else -1) * EXIT_FOLLOW_FOV * VFOV_DEG, TILT_MIN, TILT_MAX)
+                look_home = (st.pan, st.tilt)
+                print(f"얼굴이 가장자리로 나감 (dx {dx:+d}, dy {dy:+d}) → 그쪽으로 따라감: pan {st.pan:.0f}, tilt {st.tilt:.0f}")
             elif now - (face[2] if face else 0.0) > SEARCH_AFTER and now - anim_end > SEARCH_AFTER \
                     and now - st.hand_t > HAND_HOLDS_SEARCH:
                 anim = ("SEARCH", now, look_home)

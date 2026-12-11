@@ -9,6 +9,7 @@ import os, time, threading, collections, statistics
 from datetime import datetime, date
 import cv2
 from config import *
+import diary
 
 # FaceMesh 랜드마크 번호
 EYE_L  = (159, 145, 33, 133)     # 위, 아래, 바깥 끝, 안쪽 끝
@@ -123,18 +124,18 @@ class Situation:
                 self.today["sessions"] += 1
                 away = f" ({fmt_dur(now - self.away_since)} 만에 돌아옴)" if self.away_since else ""
                 self._log("ARRIVE", away.strip(" ()"))
-                self.notify("ARRIVE", f"👋 자리에 앉았어요{away}. 오늘 {self.today['sessions']}번째예요.")
+                self.notify("ARRIVE", f"👋 다시 만났네요{away}. 오늘 {self.today['sessions']}번째예요." if self.today["sessions"] > 1
+                            else "☀️ 오늘도 반가워요. 오늘 하루도 옆에서 기록할게요.")
         elif self.present and now - self.last_face > AWAY_SEC:
             dur = self.last_face - self.since
             self.present, self.away_since = False, self.last_face
             self.today["sit_sec"] += dur
             self._log("LEAVE", f"{int(dur)}s")
-            self.notify("LEAVE", f"🚶 자리를 떠났어요. 이번에 {fmt_dur(dur)} 앉아 있었어요. "
-                                 f"오늘 합계 {fmt_dur(self.today['sit_sec'])}.")
+            self.notify("LEAVE", f"🚶 잠깐 자리를 비웠네요. 이번엔 {fmt_dur(dur)} 집중했어요.")
         if self.present and now >= self.next_remind:
             self.next_remind += SIT_REMIND_MIN * 60
             self._log("SIT_LONG", f"{int(now - self.since)}s")
-            self.notify("SIT_LONG", f"🧘 {fmt_dur(now - self.since)}째 앉아 있어요. 잠깐 일어나서 스트레칭 어때요?")
+            self.notify("SIT_LONG", f"🧘 벌써 {fmt_dur(now - self.since)}째 앉아 있어요. 잠깐 일어나서 기지개 한번 켜요.")
 
     def _expression(self, now, f, raw):
         self.feats = f
@@ -155,7 +156,7 @@ class Situation:
             self.today["smiles"] += 1
             self._log("SMILE")
             if self._cooled("SMILE", now):
-                self.notify("SMILE", "😊 웃는 순간을 찍었어요!", self._save_photo(raw, "smile"))
+                self.notify("SMILE", "😊 웃는 얼굴, 기록해 뒀어요.", self._save_photo(raw, "smile"))
         if self.closed.update(closed, now):
             self.today["drowsy"] += 1
             self._log("DROWSY")
@@ -186,22 +187,34 @@ class Situation:
                     "today": dict(self.today, sit_sec=int(self.today["sit_sec"] + sit))}
 
     def summary_text(self):
+        # 오늘 합계는 lifelog CSV에서 계산 (앱을 다시 켜도 이어짐)
         s = self.summary()
-        t = s["today"]
-        expr = {"SMILE": "웃는 중 😊", "DROWSY": "졸린 듯 😴", "YAWN": "하품 중 🥱", "NEUTRAL": "무표정",
-                "calibrating": "표정 학습 중", "-": "안 보임"}[s["expression"]]
+        d = diary.day(date.today(), s)
+        expr = {"SMILE": "웃고 있어요 😊", "DROWSY": "조금 졸려 보여요 😴", "YAWN": "하품 중이에요 🥱",
+                "NEUTRAL": "집중하고 있어요", "calibrating": "얼굴을 익히는 중이에요", "-": ""}[s["expression"]]
         if s["present"]:
-            now_line = f"지금 자리에 있어요 · 앉은 지 {fmt_dur(s['sitting_sec'])} · 표정: {expr}"
+            now_line = f"지금 함께 있어요 · {fmt_dur(s['sitting_sec'])}째" + (f" · {expr}" if expr else "")
         elif s["away_sec"] is not None:
             now_line = f"자리를 비운 지 {fmt_dur(s['away_sec'])} 됐어요"
         else:
             now_line = "아직 오늘 자리에 앉은 적이 없어요"
-        return (f"{now_line}\n"
-                f"오늘: 앉은 시간 {fmt_dur(t['sit_sec'])} ({t['sessions']}번) · "
-                f"웃음 {t['smiles']} · 하품 {t['yawns']} · 졸음 {t['drowsy']}")
+        return f"{now_line}\n\n{d['sentence']}" if d["sessions"] else now_line
 
-    def today_log(self, last=10):
-        path = os.path.join(LIFELOG_DIR, f"{self.day.isoformat()}.csv")
-        if not os.path.exists(path):
-            return []
-        return open(path, encoding="utf-8").read().splitlines()[1:][-last:]
+    def diary_text(self, d=None):
+        # /today 용: 하루 요약 문장 + 숫자 + 흐름
+        d = diary.day(d or date.today(), self.summary())
+        if not d["sessions"]:
+            return d["sentence"]
+        lines = [f"📖 {int(d['date'][5:7])}월 {int(d['date'][8:])}일 {d['weekday']}요일", "",
+                 d["sentence"], "",
+                 f"⏱ 일한 시간  {d['work']} ({d['sessions']}번 앉음 · 가장 길게 {d['longest']})",
+                 f"😊 웃음  {d['smiles']}번",
+                 f"🕘 {d['first']} 에 시작해서 {d['last']} 까지"]
+        if d["drowsy"] or d["yawns"]:
+            lines.append(f"😴 졸음 {d['drowsy']}번 · 하품 {d['yawns']}번")
+        lines += ["", f"💬 {d['note']['title']}", d["note"]["text"], "", "당신의 하루를 기록했어요."]
+        return "\n".join(lines)
+
+    def last_smile_photo(self):
+        ps = [p for p in diary.photos(date.today()) if p["kind"] == "smile"]
+        return diary.photo_path("smile", ps[-1]["name"]) if ps else None

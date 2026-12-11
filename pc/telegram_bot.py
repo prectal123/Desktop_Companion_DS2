@@ -3,18 +3,20 @@
 #
 # 준비: 텔레그램에서 @BotFather → /newbot → 토큰을 pc/telegram_token.txt 에 저장 (또는 환경 변수 TELEGRAM_TOKEN)
 #       app.py 실행 후 내 봇에게 /start → 그 대화방이 주인으로 등록되고 이후 알림은 거기로만 감
-# 명령: /status 지금 상황 · /photo 지금 사진 · /today 오늘 기록 · /help
+# 명령: /status 지금 상황 · /photo 지금 사진 · /today 오늘 기록 · /yesterday 어제 기록 · /help
 
 import os, json, time, uuid, threading, queue
 import urllib.request, urllib.parse, urllib.error
 import cv2
+from datetime import date, timedelta
 from config import TELEGRAM_TOKEN, TELEGRAM_CHAT_FILE
 
-HELP = ("📷 Desk Companion\n"
-        "/status — 지금 상황 (자리·앉은 시간·표정)\n"
-        "/photo — 지금 카메라 사진\n"
-        "/today — 오늘 기록\n"
-        "알림: 자리에 앉음/떠남, 오래 앉아 있음, 웃음(사진), 졸음, 잦은 하품")
+HELP = ("📷 Desk Companion — 책상 위에서 당신의 하루를 기록해요\n\n"
+        "/status — 지금 어떤지\n"
+        "/photo — 지금 모습 사진\n"
+        "/today — 오늘의 기록 (웃은 횟수·일한 시간·오늘 웃는 사진)\n"
+        "/yesterday — 어제의 기록\n\n"
+        "알림: 자리에 앉음/떠남, 오래 앉아 있음, 웃는 순간(사진), 졸음, 잦은 하품")
 
 class TelegramBot:
     def __init__(self, st, sit):
@@ -83,11 +85,17 @@ class TelegramBot:
         offset, warned = None, False
         try:
             me = self._api("getMe")
+            try:   # 텔레그램 입력창 메뉴에 명령 목록 표시 (실패해도 봇은 동작)
+                self._api("setMyCommands", {"commands": json.dumps([
+                    {"command": "today", "description": "오늘의 기록"}, {"command": "status", "description": "지금 어떤지"},
+                    {"command": "photo", "description": "지금 모습 사진"}, {"command": "yesterday", "description": "어제의 기록"}])})
+            except Exception:
+                pass
             self.status = f"@{me['username']}" + ("" if self.chat else " (/start 대기)")
             print(f"텔레그램: @{me['username']} 연결" + ("" if self.chat else " — 봇에게 /start 를 보내면 그 대화방으로 알림"))
         except Exception as e:
             self.status = f"error: {e}"
-            print(f"텔레그램: 연결 실패 ({e}) — 토큰을 확인하세요")
+            print(f"텔레그램: 연결 실패 ({e}) — 네트워크나 토큰을 확인하세요. 계속 다시 시도함")
             if isinstance(e, urllib.error.HTTPError) and e.code == 401:
                 return
         while True:
@@ -95,6 +103,8 @@ class TelegramBot:
                 params = {"timeout": 25, **({"offset": offset} if offset else {})}
                 updates = self._api("getUpdates", params, timeout=35)
                 warned = False
+                if self.status.startswith("error"):   # 시작할 때 실패했다가 다시 연결됨
+                    self.status = "@connected"
             except Exception as e:
                 if not warned:
                     print(f"텔레그램 수신 실패: {e} — 재시도")
@@ -136,8 +146,9 @@ class TelegramBot:
             else:
                 self._send(chat, self.sit.summary_text(), cv2.imencode(".jpg", raw)[1].tobytes())
         elif cmd in ("/today", "오늘"):
-            lines = self.sit.today_log()
-            log = "\n".join(l.replace(",", " ", 2) for l in lines) or "(아직 기록 없음)"
-            self._send(chat, f"{self.sit.summary_text()}\n\n최근 기록:\n{log}")
+            photo = self.sit.last_smile_photo()
+            self._send(chat, self.sit.diary_text(), photo)
+        elif cmd in ("/yesterday", "어제"):
+            self._send(chat, self.sit.diary_text(date.today() - timedelta(1)))
         else:
             self._send(chat, HELP)
