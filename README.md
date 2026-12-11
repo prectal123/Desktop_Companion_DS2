@@ -27,7 +27,16 @@ Tracking leaves the gimbal still while the face stays in the central zone (`DEAD
 
 ## Quick start
 
-Run every command from the **repository root**. First time: steps 1–4 in order. After that: step 4 only.
+Run every command from the **repository root**. First time: steps 0–4 in order. After that: step 4 only.
+
+**0. Get the code**
+
+```bash
+git clone https://github.com/prectal123/Desktop_Companion_DS2.git
+cd Desktop_Companion_DS2
+```
+
+The Telegram token and chat (`pc/telegram_token.txt`, `pc/telegram_chat.txt`) are not in git: copy them from the old PC if you want the bot.
 
 **1. Install** (macOS / Linux. Windows: see [docs/SETUP.md](docs/SETUP.md#windows))
 
