@@ -78,7 +78,7 @@
   .day.today:not(.sel) { box-shadow: inset 0 0 0 1px var(--soft); }
   .day .m { width: 5px; height: 5px; border-radius: 50%; background: var(--accent); margin-top: 4px; }
   .day.sel .m { background: var(--bg); }
-  .cal .note { font-size: 12px; color: var(--muted); margin-top: 12px; }
+  .cal .mnote { font-size: 12px; color: var(--muted); margin-top: 12px; }
 
   .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
   .photos figure { margin: 0; cursor: zoom-in; }
@@ -94,6 +94,33 @@
   .log .d { color: var(--muted); margin-left: auto; font-size: 12px; }
 
   .section { margin-top: 24px; }
+
+  .capsule { display: grid; grid-template-columns: 1.3fr 1fr; gap: 28px; align-items: center; margin-bottom: 36px; }
+  .strip { display: flex; gap: 14px; justify-content: center; padding: 8px 0; min-height: 150px; align-items: center; }
+  .polaroid { background: #fffdf8; padding: 8px 8px 26px; border-radius: 3px; box-shadow: 0 1px 2px #0000000f, 0 6px 18px #6b5a3f14;
+              width: 31%; max-width: 170px; position: relative; cursor: zoom-in; transition: transform .25s; }
+  .polaroid:nth-child(1) { transform: rotate(-3deg); } .polaroid:nth-child(2) { transform: rotate(1.5deg) translateY(-4px); }
+  .polaroid:nth-child(3) { transform: rotate(-1deg); }
+  .polaroid:hover { transform: rotate(0) scale(1.04); z-index: 1; }
+  .polaroid img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; background: #e9e3d7; }
+  .polaroid span { position: absolute; bottom: 6px; left: 0; right: 0; text-align: center; font-family: var(--serif); font-size: 12px; color: var(--muted); }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge { font-size: 13px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px; }
+  .badge b { font-weight: 600; margin-right: 2px; }
+  .badge.off { color: var(--soft); }
+  .capsule .lead { font-family: var(--serif); font-size: 15px; color: var(--muted); margin-bottom: 14px; line-height: 1.6; }
+
+  .day .m.mood { border-radius: 50%; margin-top: 3px; }
+  .moodkey { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--soft); margin-top: 10px; }
+  .moodkey i { width: 60px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, #8193a8, #b9ae9c, #c98f6b); }
+
+  .then { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .then figure { margin: 0; }
+  .then img { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 10px; display: block; background: #e9e3d7; }
+  .then .ph { aspect-ratio: 4/3; border-radius: 10px; background: #eee8dc; display: flex; align-items: center; justify-content: center;
+              text-align: center; padding: 20px; color: var(--soft); font-family: var(--serif); font-size: 14px; line-height: 1.6; }
+  .then figcaption { font-family: var(--serif); font-size: 14px; color: var(--muted); margin-top: 10px; }
+  .then figcaption b { color: var(--ink); font-weight: 400; margin-right: 6px; }
   .lightbox { position: fixed; inset: 0; background: #2c2a26e6; display: none; align-items: center; justify-content: center; flex-direction: column; z-index: 10; cursor: zoom-out; }
   .lightbox.on { display: flex; }
   .lightbox img { max-width: 90vw; max-height: 80vh; border-radius: 12px; }
@@ -106,6 +133,7 @@
     .stats { grid-template-columns: repeat(2, 1fr); }
     .stat:nth-child(3) { border-left: 0; padding-left: 4px; }
     .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+    .capsule, .then { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -137,6 +165,14 @@
     <div class="legend"><span><i style="background:var(--accent-bg);border:1px solid #d9c9b0"></i>책상 앞</span><span><i style="background:var(--smile)"></i>웃음</span><span><i style="background:#8193a8"></i>졸음·하품</span></div>
   </section>
 
+  <section class="capsule">
+    <div class="strip" id="strip"></div>
+    <div>
+      <div class="lead" id="capLead"></div>
+      <div class="badges" id="badges"></div>
+    </div>
+  </section>
+
   <div class="grid">
     <div class="card live">
       <h2>지금 <span><button id="snap">사진 남기기</button> <button id="toggle">화면 끄기</button></span></h2>
@@ -147,13 +183,19 @@
     <div class="card cal">
       <div class="head"><button id="mPrev">‹</button><span id="mTitle"></span><button id="mNext">›</button></div>
       <div class="days" id="days"></div>
-      <div class="note" id="mNote"></div>
+      <div class="mnote" id="mNote"></div>
+      <div class="moodkey"><span>지친 날</span><i></i><span>웃음 많은 날</span><span style="margin-left:auto">점이 클수록 오래 함께</span></div>
     </div>
   </div>
 
   <div class="card section">
     <h2>기록한 순간 <span id="pCount"></span></h2>
     <div class="photos" id="photos"></div>
+  </div>
+
+  <div class="card section">
+    <h2>그때와 지금</h2>
+    <div class="then" id="then"></div>
   </div>
 
   <div class="card section">
@@ -178,7 +220,10 @@ const durText = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Ma
 let sel = todayIso(), view = new Date();
 const MANY = { SMILE: "번 웃었어요", DROWSY: "번 졸려 보였어요", YAWN: "번 하품했어요" };
 const LABEL = { ARRIVE: "자리에 앉았어요", LEAVE: "자리를 떠났어요", SMILE: "웃었어요", DROWSY: "졸려 보였어요",
-                YAWN: "하품했어요", SIT_LONG: "오래 앉아 있었어요" };
+                YAWN: "하품했어요", SIT_LONG: "오래 앉아 있었어요", WAVE: "손을 흔들어 줬어요", CANDID: "브이! 사진을 찍었어요",
+                WATER: "물을 마셨어요", PRIVACY: "잠깐 고개를 돌려 줬어요", TALK: "이야기를 들려줬어요", GREET: "돌아와서 반겼어요",
+                CLOSE: "화면에 너무 가까웠어요", SLUMP: "조금 처져 보였어요", GIFT: "웃는 사진을 선물했어요" };
+const KIND = { smile: "웃는 순간", candid: "브이!", snap: "남긴 사진", then: "그때" };
 const MOOD = { SMILE: "웃고 있네요 :)", DROWSY: "조금 졸려 보여요", YAWN: "하품 중이에요",
                NEUTRAL: "집중하고 있어요", calibrating: "얼굴을 익히는 중이에요", "-": "" };
 
@@ -201,6 +246,8 @@ async function loadDay(d) {
   $("s-span").innerHTML = r.first ? `${r.first}<small> – </small>${r.last}` : "-";
   drawTimeline(r);
   drawPhotos(r.photos);
+  drawCapsule(r);
+  drawThen(d);
   drawLog(r.events);
   drawMonth();
 }
@@ -240,9 +287,9 @@ function drawPhotos(ps) {
   if (!ps.length) { box.innerHTML = `<div class="empty">이날은 남긴 사진이 없어요.</div>`; return; }
   for (const p of ps) {
     const f = document.createElement("figure");
-    const cap = `${p.time} · ${p.kind === "smile" ? "웃는 순간" : "남긴 사진"}`;
+    const cap = `${p.time} · ${KIND[p.kind] || ""}`;
     f.innerHTML = `<img loading="lazy" src="${p.url}" alt=""><figcaption>${cap}</figcaption>`;
-    f.onclick = () => { $("lbImg").src = p.url; $("lbCap").textContent = cap; $("lb").classList.add("on"); };
+    f.onclick = () => openLb(p.url, cap);
     box.appendChild(f);
   }
 }
@@ -261,12 +308,49 @@ function drawLog(evs) {
   for (const e of rows) {
     let d = "";
     if (e.event === "LEAVE" && /^\d+s$/.test(e.detail)) d = `${durText(parseInt(e.detail))} 앉아 있었어요`;
+    else if (e.event === "TALK") d = `${durText(parseInt(e.detail))}`;
     else if (e.event === "ARRIVE" && e.detail) d = e.detail;
     const label = e.n > 1 ? e.n + MANY[e.event] : LABEL[e.event];
     const li = document.createElement("li");
     li.innerHTML = `<span class="t">${e.time}</span><span>${label}</span><span class="d">${d}</span>`;
     ul.appendChild(li);
   }
+}
+
+function moodColor(m) {
+  // 0 지친 날(푸른 회색) → 0.5 보통(베이지) → 1 웃음 많은 날(살구색)
+  const A = [129, 147, 168], B = [185, 174, 156], C = [201, 143, 107];
+  const [a, b, t] = m < .5 ? [A, B, m * 2] : [B, C, (m - .5) * 2];
+  return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * t)).join(",")})`;
+}
+
+function openLb(url, cap) { $("lbImg").src = url; $("lbCap").textContent = cap; $("lb").classList.add("on"); }
+
+function drawCapsule(r) {
+  const box = $("strip"); box.innerHTML = "";
+  for (const p of r.strip) {
+    const f = document.createElement("div"); f.className = "polaroid";
+    f.innerHTML = `<img src="${p.url}" alt=""><span>${p.time}</span>`;
+    f.onclick = () => openLb(p.url, `${p.time} · ${KIND[p.kind] || ""}`);
+    box.appendChild(f);
+  }
+  if (!r.strip.length) box.innerHTML = `<div class="empty">브이를 하면 이 자리에 사진이 붙어요.</div>`;
+  const b = r.badges;
+  const items = [[b.waves, "번 손 흔듦"], [b.candids, "장 브이"], [b.waters, "번 물 마심"],
+                 [b.talks ? Math.max(1, Math.round(b.talk_sec / 60)) : 0, "분 이야기"]];
+  $("badges").innerHTML = items.map(([n, t]) => `<span class="badge${n ? "" : " off"}"><b>${n}</b>${t}</span>`).join("");
+  $("capLead").textContent = r.sessions ? (b.talks ? `${b.talks}번 이야기를 들려줬어요. 다 기억해 둘게요.`
+                                                     : "오늘 함께한 작은 순간들이에요.") : "";
+}
+
+async function drawThen(d) {
+  const r = await (await fetch(`/api/then/${d}`)).json();
+  const fig = (p, label, empty) => p
+    ? `<figure><img src="${p.url}" alt="" style="cursor:zoom-in" data-u="${p.url}"><figcaption><b>${label}</b>${p.date.replaceAll("-", ". ")} ${p.time}</figcaption></figure>`
+    : `<figure><div class="ph">${empty}</div><figcaption><b>${label}</b></figcaption></figure>`;
+  $("then").innerHTML = fig(r.then, "그때", "한 달 전 기록이 생기면 여기 놓여요.<br>그전까지는 선반 위에서 지켜만 봤어요.")
+                      + fig(r.now, "지금", "이날의 사진이 아직 없어요.");
+  for (const img of $("then").querySelectorAll("img")) img.onclick = () => openLb(img.dataset.u, "");
 }
 
 async function drawMonth() {
@@ -284,7 +368,9 @@ async function drawMonth() {
     el.innerHTML = `${i}${info ? '<span class="m"></span>' : ""}`;
     if (info) {
       total += info.work_sec; smiles += info.smiles; n++;
-      el.querySelector(".m").style.opacity = Math.min(1, .35 + info.work_sec / 14400);
+      const dot = el.querySelector(".m"), size = 5 + Math.min(1, info.work_sec / 21600) * 9;   // 6시간이면 가장 큼
+      dot.className = "m mood"; dot.style.width = dot.style.height = size + "px";
+      if (d !== sel) dot.style.background = moodColor(info.mood);
       el.title = `${durText(info.work_sec)} · 웃음 ${info.smiles}번`;
     }
     if (info || d === todayIso()) el.onclick = () => loadDay(d);
@@ -305,10 +391,14 @@ async function poll() {
     }
     dot.className = "dot" + (r.present ? (r.expression === "SMILE" ? " smile" : " on") : "");
     $("now").textContent = !r.camera ? "카메라를 기다리는 중" :
+      r.privacy_left ? `잠깐 고개 돌리는 중 · ${r.privacy_left}초` :
+      r.talk ? "듣고 있어요 · 녹음 중" :
       r.present ? `함께 있어요 · ${durText(r.sitting_sec)}째` :
+      r.mode === "AWAY" ? "고개 떨구고 기다리는 중" :
       r.away_sec != null ? `자리를 비운 지 ${durText(r.away_sec)}` : "기다리고 있어요";
-    $("mood").textContent = r.present ? (MOOD[r.expression] || "") : (r.mode === "SEARCH" ? "두리번거리며 찾는 중" : "");
-    const on = [r.camera ? "카메라" : null, r.pico ? "짐벌" : null, r.telegram && r.telegram.startsWith("@") ? "텔레그램" : null].filter(Boolean);
+    $("mood").textContent = r.speaking ? "말을 듣고 있어요" : r.present ? (MOOD[r.expression] || "") : (r.mode === "SEARCH" ? "두리번거리며 찾는 중" : "");
+    const on = [r.camera ? "카메라" : null, r.pico ? "짐벌" : null, r.mic ? "마이크" : null,
+                r.telegram && r.telegram.startsWith("@") ? "텔레그램" : null].filter(Boolean);
     $("sys").textContent = on.length ? on.join(" · ") + " 연결됨" : "";
   } catch { $("now").textContent = "연결이 끊겼어요"; $("dot").className = "dot"; }
 }

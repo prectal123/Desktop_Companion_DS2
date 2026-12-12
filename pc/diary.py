@@ -1,12 +1,14 @@
 # diary.py — lifelog/날짜.csv 와 사진을 읽어 "하루 기록"으로 정리 (웹 대시보드·텔레그램이 같이 씀)
 # 앱을 껐다 켜도 기록이 이어지도록, 오늘 합계도 메모리가 아니라 CSV에서 다시 계산함
 
-import os, re, csv, calendar, collections
+import os, re, csv, glob, calendar, collections
 from datetime import datetime, date, timedelta
 from config import LIFELOG_DIR, SAVE_DIR, AWAY_SEC, NOTE_TIRED_N, NOTE_LONG_WORK_H, NOTE_NO_BREAK_H, NOTE_SMILES, NOTE_LATE_HOUR
 
 PHOTO_DIR = os.path.join(LIFELOG_DIR, "photos")
-_PHOTO_RE = re.compile(r"^(smile|snap)_(\d{8})_(\d{6})\.jpg$")
+TALK_DIR  = os.path.join(LIFELOG_DIR, "talks")
+# smile 웃음 · candid 브이 셔터 · snap 웹에서 남긴 사진 · then 직접 넣어 둔 옛날 사진 (그때 vs 지금 데모용)
+_PHOTO_RE = re.compile(r"^(smile|candid|snap|then)_(\d{8})_(\d{6})\.jpg$")
 
 def fmt_dur(sec):
     sec = int(sec)
@@ -55,12 +57,12 @@ def sessions(evs, open_until=None):
 def photos(d):
     key = d.strftime("%Y%m%d")
     found = []
-    for folder, kind in ((PHOTO_DIR, "smile"), (SAVE_DIR, "snap")):
+    for folder in (PHOTO_DIR, SAVE_DIR):
         if not os.path.isdir(folder):
             continue
         for name in os.listdir(folder):
             m = _PHOTO_RE.match(name)
-            if m and m.group(2) == key:
+            if m and m.group(2) == key and (m.group(1) == "snap") == (folder == SAVE_DIR):
                 t = m.group(3)
                 found.append({"name": name, "kind": m.group(1), "time": f"{t[:2]}:{t[2:4]}",
                               "url": f"/photo/{m.group(1)}/{name}"})
@@ -76,6 +78,8 @@ def day(d, live=None):
     segs = sessions(evs, now_sec)
     count = lambda k: sum(1 for e in evs if e["event"] == k)
     work = sum(b - a for a, b in segs)
+    ps = photos(d)
+    tk = talks(d)
     return {
         "date": d.isoformat(),
         "weekday": "월화수목금토일"[d.weekday()],
@@ -87,10 +91,66 @@ def day(d, live=None):
         "smiles": count("SMILE"), "yawns": count("YAWN"), "drowsy": count("DROWSY"),
         "segments": [[a, b] for a, b in segs],
         "events": [{k: e[k] for k in ("time", "event", "detail")} for e in evs],
-        "photos": photos(d),
+        "photos": ps,
+        "strip": strip(ps),
+        "badges": {"waves": count("WAVE"), "candids": count("CANDID"), "waters": count("WATER"),
+                   "talks": len(tk), "talk_sec": sum(t["sec"] for t in tk)},
+        "talks": tk,
+        "mood": mood(count("SMILE"), count("DROWSY") + count("YAWN") + count("SLUMP")),
         "sentence": sentence(d, work, count("SMILE"), len(segs)),
         "note": note(d, evs, segs, work),
     }
+
+def talks(d):
+    # /talk 로 이야기한 기록: [{"time", "sec", "stem", "transcript": 있는지}]
+    out = []
+    for e in events(d):
+        if e["event"] == "TALK":
+            sec, _, stem = e["detail"].partition(" ")
+            out.append({"time": e["time"], "sec": int(sec.rstrip("s") or 0), "stem": stem,
+                        "transcript": os.path.exists(os.path.join(TALK_DIR, stem + ".txt"))})
+    return out
+
+def strip(ps, n=3):
+    # 하루 사진 띠: 브이·웃음 사진을 우선, 하루에 고르게 퍼지게 n장
+    pick = [p for p in ps if p["kind"] in ("candid", "smile")] or ps
+    if len(pick) <= n:
+        return pick
+    return [pick[round(i * (len(pick) - 1) / (n - 1))] for i in range(n)]
+
+def mood(smiles, tired):
+    # 0(지침)~1(웃음 많음). 기록이 적으면 0.5 근처
+    return round((smiles + 1) / (smiles + tired + 2), 2)
+
+def last_seen():
+    # 가장 최근 기록 시각 (최근 30일 안). 없으면 None
+    for i in range(30):
+        d = date.today() - timedelta(i)
+        evs = events(d)
+        if evs:
+            return datetime.combine(d, datetime.min.time()).timestamp() + evs[-1]["t"]
+    return None
+
+def then_and_now(d):
+    # 그때 vs 지금: 그날 사진 한 장 + 약 한 달 전(28~60일 전 중 가장 가까운 날) 사진 한 장
+    # 한 달 전 기록이 없으면 직접 넣어 둔 then_*.jpg(옛날 사진) 중 가장 최근 것
+    def pick(day):
+        ps = photos(day)
+        best = [p for p in ps if p["kind"] in ("candid", "smile")] or ps
+        return dict(best[len(best) // 2], date=day.isoformat()) if best else None
+    now = pick(d)
+    then = None
+    for i in range(28, 61):
+        then = pick(d - timedelta(i))
+        if then:
+            break
+    if not then and os.path.isdir(PHOTO_DIR):
+        olds = sorted(n for n in os.listdir(PHOTO_DIR) if n.startswith("then_") and _PHOTO_RE.match(n))
+        if olds:
+            n = olds[-1]
+            then = {"name": n, "kind": "then", "url": f"/photo/then/{n}",
+                    "date": f"{n[5:9]}-{n[9:11]}-{n[11:13]}", "time": f"{n[14:16]}:{n[16:18]}"}
+    return {"then": then, "now": now}
 
 def sentence(d, work, smiles, n):
     when = "오늘은" if d == date.today() else ("어제는" if d == date.today() - timedelta(1) else f"{d.month}월 {d.day}일에는")
@@ -151,8 +211,9 @@ def month(y, m):
         if not evs and not photos(d):
             continue
         segs = sessions(evs)
-        days[d.isoformat()] = {"work_sec": int(sum(b - a for a, b in segs)),
-                               "smiles": sum(1 for e in evs if e["event"] == "SMILE")}
+        c = collections.Counter(e["event"] for e in evs)
+        days[d.isoformat()] = {"work_sec": int(sum(b - a for a, b in segs)), "smiles": c["SMILE"],
+                               "mood": mood(c["SMILE"], c["DROWSY"] + c["YAWN"] + c["SLUMP"])}
     return {"year": y, "month": m, "first_weekday": date(y, m, 1).weekday(),
             "days_in_month": calendar.monthrange(y, m)[1], "days": days}
 
@@ -160,6 +221,6 @@ def photo_path(kind, name):
     # /photo/<kind>/<name> → 실제 파일 경로. 이름 형식이 맞는 것만 허용 (다른 파일 접근 방지)
     if not _PHOTO_RE.match(name) or not name.startswith(kind + "_"):
         return None
-    folder = PHOTO_DIR if kind == "smile" else SAVE_DIR
+    folder = SAVE_DIR if kind == "snap" else PHOTO_DIR
     path = os.path.join(folder, name)
     return path if os.path.exists(path) else None

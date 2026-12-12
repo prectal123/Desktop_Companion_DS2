@@ -3,7 +3,8 @@
 #   대시보드   http://localhost:5001  (라이브 화면 + 하루 기록·달력·사진, pc/web/index.html)
 #   상태 JSON  http://localhost:5001/status
 #   스냅샷     http://localhost:5001/snap  (snapshots/ 폴더에 저장)
-#   텔레그램 봇 pc/telegram_token.txt 가 있으면 켜짐 (상황 알림 + /status /photo /today)
+#   텔레그램 봇 pc/telegram_token.txt 가 있으면 켜짐 (상황 알림 + /today /talk /peek … 명령)
+#   마이크     audio.py — 말소리 크기로 맞장구, /talk 중 녹음
 
 import os, time, threading
 from datetime import datetime, date
@@ -16,12 +17,14 @@ from vision import vision_loop
 from control import control_loop
 from situation import Situation
 from telegram_bot import TelegramBot
+from audio import Listener
 import diary
 
 st   = State()
 pico = PicoLink()
 sit  = Situation()
-bot  = TelegramBot(st, sit)
+ears = Listener(st, sit.log_event)
+bot  = TelegramBot(st, sit, ears)
 sit.notify = bot.notify
 app  = Flask(__name__)
 
@@ -48,7 +51,17 @@ def api_now():
     s = sit.summary()
     return jsonify(present=s["present"], sitting_sec=s["sitting_sec"], away_sec=s["away_sec"],
                    expression=s["expression"], mode=st.mode, camera=st.cam_name,
-                   pico=pico.ser is not None, telegram=bot.status)
+                   pico=pico.ser is not None, telegram=bot.status, mic=st.mic_name,
+                   speaking=st.speaking, talk=bool(st.talk),
+                   privacy_left=max(0, int(st.privacy_until - time.time())))
+
+@app.route("/api/then/<d>")
+def api_then(d):
+    try:
+        day = date.fromisoformat(d)
+    except ValueError:
+        abort(400)
+    return jsonify(diary.then_and_now(day))
 
 @app.route("/api/day/<d>")
 def api_day(d):
@@ -93,11 +106,14 @@ def status():
                    pan=round(st.pan, 1), tilt=round(st.tilt, 1),
                    face_dx=face and face[0], face_dy=face and face[1],
                    face_age=face and round(now - face[2], 2),
-                   situation=sit.summary(), telegram=bot.status)
+                   situation=sit.summary(), telegram=bot.status,
+                   mic=st.mic_name, voice_rms=round(st.voice_rms, 4), speaking=st.speaking, talk=bool(st.talk),
+                   privacy_left=max(0, int(st.privacy_until - time.time())))
 
 if __name__ == "__main__":
     bot.start()
     threading.Thread(target=vision_loop,  args=(st, pico, sit), daemon=True).start()
-    threading.Thread(target=control_loop, args=(st, pico), daemon=True).start()
+    threading.Thread(target=control_loop, args=(st, pico, sit.log_event), daemon=True).start()
+    ears.start()
     print(f"라이브 뷰: http://localhost:{PORT}   상태: http://localhost:{PORT}/status")
     app.run(host="0.0.0.0", port=PORT, debug=False, threaded=True)

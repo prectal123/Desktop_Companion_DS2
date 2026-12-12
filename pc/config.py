@@ -1,5 +1,5 @@
 # config.py — 조절 가능한 값 전부. 하드웨어를 바꾸거나 움직임을 다듬을 때는 이 파일만 고치면 됨
-# 환경 변수로 덮어쓸 수 있는 값: PREFER_CAM, CAM_INDEX, PICO_PORT, PORT, TRACK_LOG, SIT_REMIND_MIN, TELEGRAM_TOKEN
+# 환경 변수로 덮어쓸 수 있는 값: PREFER_CAM, PREFER_MIC, CAM_INDEX, PICO_PORT, PICO_LINK, PICO_HOST, PORT, TRACK_LOG, SIT_REMIND_MIN, TELEGRAM_TOKEN
 
 import os
 
@@ -17,6 +17,10 @@ RETRY_DELAY = 0.5     # 끊긴 뒤 다시 열기 전 대기(초)
 # ── Pico / 서보 ────────────────────────────────────────────────────────
 TRACK_LOG = os.environ.get("TRACK_LOG")   # 지정하면 제어 루프의 매 틱(20ms)을 이 CSV 파일에 기록 (분석용)
 PICO_PORT = os.environ.get("PICO_PORT")   # 없으면 Raspberry Pi 제조사 ID(VID 0x2E8A)로 자동 탐지
+PICO_LINK = os.environ.get("PICO_LINK", "auto")   # usb / wifi / auto (USB로 꽂혀 있으면 USB, 없으면 와이파이로 찾음)
+PICO_HOST = os.environ.get("PICO_HOST")   # 와이파이: Pico IP를 직접 지정. 없으면 같은 네트워크에 방송("GIMBAL?")해서 찾음
+PICO_UDP_PORT = 4210                      # pico/main.py의 UDP_PORT와 같게
+WIFI_ALIVE_SEC = 3.0                      # 와이파이로 연결된 Pico가 이만큼 응답이 없으면 끊긴 것으로 봄(초)
 BAUD      = 115200
 PAN_MIN, PAN_MAX   = 20, 160              # ↓ pico/main.py의 같은 이름 값과 반드시 같게
 TILT_MIN, TILT_MAX = 30, 150
@@ -50,15 +54,49 @@ GESTURE_COOLDOWN  = 1.0   # 동작이 끝난 뒤 이만큼은 새 제스처 무�
 # ── 제스처 판별 ────────────────────────────────────────────────────────
 V_HOLD_SEC     = 0.6    # 브이를 이만큼 유지해야 인정(초)
 V_REARM_SEC    = 0.5    # 브이로 한 번 동작한 뒤, 손을 이만큼 내렸다가 다시 해야 또 인정(초)
+X_HOLD_SEC     = 0.5    # 두 검지로 X를 이만큼 유지해야 인정(초) → 딴청
 WAVE_WINDOW    = 1.5    # 흔들기를 판단하는 최근 구간(초)
 WAVE_MIN_SWING = 30     # 한 번 흔들 때 손목이 좌우로 움직여야 하는 최소 거리(px)
 WAVE_REVERSALS = 2      # 방향을 이만큼 바꿔야 흔들기로 인정 (좌→우→좌)
 
 # ── 동작 모양 (°, 초). Pico 스프링이 빠른 움직임을 조금 줄여 실제 크기는 약 80~90% ──
 CIRCLE_R, CIRCLE_PERIOD, CIRCLE_TURNS = 15.0, 1.0, 2    # 흔들기 → 원 돌리기: 반지름, 한 바퀴 시간, 바퀴 수
-NOD_AMP, NOD_PERIOD, NOD_COUNT        = 15.0, 0.6, 2    # 브이 → 끄덕임: 숙이는 각도, 한 번 시간, 횟수
+SHUTTER_AMP    = 15.0   # 브이 → 셔터 끄덕: 아래로 콕 찍었다 튕겨 올라오는 각도(°). 그 순간 사진(candid)을 남김
 SEARCH_PAN,  SEARCH_PAN_PERIOD        = 30.0, 5.0       # 두리번: 좌우 폭, 왕복 시간
 SEARCH_TILT, SEARCH_TILT_PERIOD       = 5.0, 3.3        #         위아래 폭 (주기를 어긋나게 해 자연스럽게)
+PRIVACY_SEC    = 90.0   # 두 검지 X → 프라이버시: 옆으로 고개를 돌리고 있는 시간(초). 텔레그램 /back 으로 일찍 끝낼 수 있음
+LOOKAWAY_TURN  = 1.2    # 프라이버시: 돌아보는 데·돌아오는 데 걸리는 시간(초)
+LOOKAWAY_UP    = 8.0    # 프라이버시: 고개를 살짝 드는 각도(°). 천장 보는 척
+
+# ── 성격: 수줍음·딴짓·기다림 (control.py) ─────────────────────────────
+SHY_STARE_SEC  = 3.0    # 정면으로 눈을 이만큼 계속 마주치면 수줍게 고개를 돌림(초)
+SHY_YAW        = 0.06   # 정면으로 본다고 볼 고개 돌림 한계 (코가 눈 사이 가운데에서 벗어난 정도, HUD의 yaw)
+SHY_PAN, SHY_DOWN = 20.0, 8.0   # 수줍음: 옆으로 돌리는 각도, 숙이는 각도(°)
+SHY_COOLDOWN   = 90.0   # 한 번 수줍어한 뒤 이만큼은 다시 안 함(초)
+IDLE_MIN, IDLE_MAX = 120.0, 300.0   # 얼굴이 가만히 있을 때 이 사이 무작위 간격(초)으로 한 번씩 딴 데를 봄
+GLANCE_PAN, GLANCE_UP = 25.0, 6.0   # 딴 데 보기: 옆으로·위로 돌리는 각도(°)
+AWAY_WAIT      = 10.0   # 두리번해도 못 찾고 이만큼 지나면 고개를 떨굼(초)
+DROOP_DEG      = 25.0   # 고개 떨굼 각도(°)
+DROOP_TURN     = 3.0    # 고개를 떨구는 데·드는 데 걸리는 시간(초). 천천히
+AWAY_CHECK_MIN, AWAY_CHECK_MAX = 5.0, 10.0   # 떨군 동안 이 사이 무작위 간격(분)으로 고개를 들어 돌아왔는지 확인
+AWAY_CHECK_SEC = 8.0    # 확인할 때 두리번하는 시간(초)
+YESNO_AMP      = 13.0   # 예: 끄덕 두 번 / 아니오: 좌우 도리도리 (°). (나중에 음성 질문·LLM이 씀)
+
+# ── 듣기: 마이크 소리 크기로 말·쉼 판단 (audio.py) ───────────────────
+PREFER_MIC     = os.environ.get("PREFER_MIC", "WEBCAM")   # 이름에 이 문자열이 들어간 마이크를 씀. 없으면 기본 마이크, 웹캠이 다시 꽂히면 바꿈
+LISTEN_ALWAYS  = True   # True: 평소에도 말하면 맞장구 끄덕임. False: /talk 듣기 모드에서만
+VOICE_RATIO    = 3.0    # 소리가 주변 소음의 이 배 이상이면 말소리로 봄
+VOICE_MIN_RMS  = 0.004  # 이보다 작은 소리는 무시 (0~1 크기). 웹 /status 의 voice_rms 로 조정
+PHRASE_MIN     = 0.8    # 이만큼 이상 말한 뒤 쉬어야 "한마디"로 봄(초)
+PHRASE_PAUSE   = 0.35   # 말이 이만큼 끊기면 한마디가 끝난 것(초) → 작은 끄덕
+LISTEN_END_SEC = 1.5    # 말이 이만큼 끊기면 이야기가 끝난 것(초) → 깊은 끄덕
+LISTEN_MIN_TALK = 4.0   # 이만큼 이상 이야기했을 때만 깊은 끄덕(초)
+LISTEN_NOD, DEEP_NOD = 6.0, 12.0   # 맞장구 끄덕 / 깊은 끄덕 각도(°)
+LISTEN_NOD_GAP = 2.0    # 맞장구 끄덕 사이 최소 간격(초)
+TALK_TRANSCRIBE = True  # /done 뒤에 녹음을 글로 받아씀 (faster-whisper, 노트북 안에서만)
+TALK_MODEL, TALK_LANG = "small", "ko"   # 받아쓰기 모델 크기, 언어 (kk, en, …)
+BREATHE_IN, BREATHE_OUT, BREATHE_N, BREATHE_AMP = 4.0, 5.0, 4, 12.0   # /breathe: 들숨·날숨 초, 횟수, 고개 드는 각도(°)
+PEEK_PAN       = 35.0   # /peek: 좌우로 둘러보는 각도(°)
 
 # ── 상황 파악: 자리·앉은 시간·표정 (situation.py) ─────────────────────
 MESH_EVERY     = 2      # 표정용 얼굴 랜드마크(MediaPipe FaceMesh)를 몇 프레임마다 할지. 손 인식과 번갈아 실행
@@ -74,7 +112,15 @@ PITCH_TOL      = 0.08   # 고개 각도(코끝 위치)가 평소와 이만큼 �
 YAWN_MOUTH     = 0.55   # 입 벌림(세로/가로)이 이보다 크면 하품 후보 (말할 때는 0.2~0.4)
 YAWN_SEC       = 1.2    # 그 상태가 이만큼 계속되면 하품
 YAWN_ALERT_N, YAWN_ALERT_MIN = 3, 10   # 최근 10분에 하품 3번이면 알림
-COOLDOWN_MIN   = {"SMILE": 5, "DROWSY": 10, "YAWNS": 15}   # 같은 알림을 다시 보내기 전 최소 간격(분)
+COOLDOWN_MIN   = {"SMILE": 5, "DROWSY": 10, "YAWNS": 15, "CLOSE": 120, "SLUMP": 60}   # 같은 알림(웃음은 사진 저장)을 다시 하기 전 최소 간격(분)
+CLOSE_RATIO    = 1.25   # 얼굴 상자가 오늘 평소 크기의 이 배 이상이면 "화면에 너무 가까이"
+CLOSE_REMIND_MIN = 100  # 가까이 앉은 시간이 한 번 앉은 동안 이만큼(분) 넘으면 알림
+SLUMP_PITCH    = 0.12   # 고개가 평소보다 이만큼 숙여져 있거나(코끝 위치) 얼굴이 안 보이는데 자리에 있으면 "축 처짐" 후보
+SLUMP_MIN      = 5.0    # 최근 이만큼(분) 중 80% 이상 처져 있으면 "힘든 날?" 알림
+WATER_EVERY_MIN = 120   # 앉아 있는 동안 이만큼(분)마다 물 마시기 알림. /water 로 답하면 한 바퀴 돎
+GIFT_DELAY_MIN = 30     # 웃음 사진은 바로 보내지 않고, 찍고 이만큼(분) 지난 뒤 자리를 뜰 때 하루 한 장 "선물"로 보냄
+MISS_HOURS     = 24     # 이만큼(시간) 못 만나면 "아직 여기 있어요" 메시지 (하루 한 번)
+MORNING_HOUR   = 9      # /later 로 맡긴 일은 다음 날 처음 앉을 때, 늦어도 이 시각에 알려 줌
 LIFELOG_DIR    = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lifelog")   # 날짜별 이벤트 CSV + 웃음 사진
 
 # ── 하루 메시지 (diary.py note()): 대시보드 맨 위·텔레그램 /today 에 뜨는 한마디의 기준 ──

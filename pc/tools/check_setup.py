@@ -30,6 +30,7 @@ def firmware_mismatch():
     pairs = [("STIFF", fw("STIFF"), "SPRING_STIFF", config.SPRING_STIFF),
              ("V_MAX", fw("V_MAX"), "SPRING_VMAX", config.SPRING_VMAX),
              ("A_MAX", fw("A_MAX"), "SPRING_AMAX", config.SPRING_AMAX),
+             ("UDP_PORT", fw("UDP_PORT"), "PICO_UDP_PORT", config.PICO_UDP_PORT),
              ("PAN_MIN, PAN_MAX", fw_pair("PAN_MIN", "PAN_MAX"), "PAN_MIN, PAN_MAX", (config.PAN_MIN, config.PAN_MAX)),
              ("TILT_MIN, TILT_MAX", fw_pair("TILT_MIN", "TILT_MAX"), "TILT_MIN, TILT_MAX", (config.TILT_MIN, config.TILT_MAX))]
     return [f"pico/main.py {a}={fv} ≠ pc/config.py {b}={cv}" for a, fv, b, cv in pairs
@@ -49,6 +50,12 @@ def check_packages():
             report("OK", f"패키지 {mod}")
         except Exception as e:
             report("FAIL", f"패키지 {mod} 가져오기 실패: {e} — pip install -r pc/requirements.txt")
+    for mod, why in (("sounddevice", "마이크 듣기(맞장구·/talk 녹음)"), ("faster_whisper", "/talk 받아쓰기")):
+        try:
+            importlib.import_module(mod)
+            report("OK", f"패키지 {mod}")
+        except Exception as e:
+            report("WARN", f"패키지 {mod} 없음 ({e}) — {why}가 꺼짐. pip install -r pc/requirements.txt")
     try:
         subprocess.run([sys.executable, "-m", "mpremote", "version"], capture_output=True, timeout=10, check=True)
         report("OK", "mpremote (Pico 펌웨어 업로드용)")

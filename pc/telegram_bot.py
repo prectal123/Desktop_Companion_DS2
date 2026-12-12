@@ -3,24 +3,42 @@
 #
 # 준비: 텔레그램에서 @BotFather → /newbot → 토큰을 pc/telegram_token.txt 에 저장 (또는 환경 변수 TELEGRAM_TOKEN)
 #       app.py 실행 후 내 봇에게 /start → 그 대화방이 주인으로 등록되고 이후 알림은 거기로만 감
-# 명령: /status 지금 상황 · /photo 지금 사진 · /today 오늘 기록 · /yesterday 어제 기록 · /help
+# 명령: /status /photo /today /yesterday — 기록 보기
+#       /talk ~ /done 듣기 모드(녹화·맞장구, 알림 끔) · /peek 둘러보고 사진 · /breathe 같이 숨쉬기
+#       /water 물 마셨어요(한 바퀴) · /privacy /back 고개 돌리기·돌아오기 · /later 내일 아침에 알려 줄 일 · /memory 지난 사진
+# 알아서 보내는 것: 상황 알림(situation.py) + 맡긴 일(아침) + 오래 못 만났을 때 한마디. 듣기·프라이버시 중엔 알림을 보내지 않음
 
-import os, json, time, uuid, threading, queue
+import os, json, time, uuid, random, threading, queue
 import urllib.request, urllib.parse, urllib.error
 import cv2
-from datetime import date, timedelta
-from config import TELEGRAM_TOKEN, TELEGRAM_CHAT_FILE
+from datetime import date, datetime, timedelta
+from config import *
+import diary
+from behaviors import ANIM_SEC, PEEK_SHOTS
+from situation import fmt_dur
+
+LATER_FILE = os.path.join(LIFELOG_DIR, "later.json")   # /later 로 맡긴 일 (git 제외)
 
 HELP = ("📷 Desk Companion — 책상 위에서 당신의 하루를 기록해요\n\n"
-        "/status — 지금 어떤지\n"
-        "/photo — 지금 모습 사진\n"
-        "/today — 오늘의 기록 (웃은 횟수·일한 시간·오늘 웃는 사진)\n"
-        "/yesterday — 어제의 기록\n\n"
-        "알림: 자리에 앉음/떠남, 오래 앉아 있음, 웃는 순간(사진), 졸음, 잦은 하품")
+        "/talk — 털어놓고 싶을 때. 조용히 듣고 녹화할게요 (끝나면 /done)\n"
+        "/peek — 책상 주변을 둘러보고 사진을 보내요\n"
+        "/breathe — 같이 숨 고르기 (고개가 올라갈 때 들이쉬고, 내려갈 때 내쉬어요)\n"
+        "/water — 물 마셨어요 → 한 바퀴 돌아요\n"
+        "/later 할 일 — 내일 아침에 대신 기억해 줄게요\n"
+        "/memory — 지난날의 사진 한 장\n"
+        "/privacy · /back — 잠깐 고개 돌려 줄게요 · 다시 봐도 돼요\n"
+        "/today · /yesterday · /status · /photo — 기록과 지금 모습\n\n"
+        "손짓: 흔들기 → 빙글 · 브이 → 찰칵 · 검지로 X → 고개 돌려 줌")
+COMMANDS = [("today", "오늘의 기록"), ("talk", "털어놓기 (듣기 모드)"), ("done", "듣기 끝"), ("peek", "둘러보고 사진"),
+            ("breathe", "같이 숨 고르기"), ("water", "물 마셨어요"), ("later", "내일 아침에 알려 줄 일"),
+            ("memory", "지난날의 사진"), ("privacy", "잠깐 고개 돌리기"), ("back", "다시 봐도 돼요"),
+            ("status", "지금 어떤지"), ("photo", "지금 모습 사진"), ("yesterday", "어제의 기록")]
 
 class TelegramBot:
-    def __init__(self, st, sit):
-        self.st, self.sit = st, sit
+    def __init__(self, st, sit, listener=None):
+        self.st, self.sit, self.listener = st, sit, listener
+        self.missed_for = None          # 이 시각 이후로 못 만난 것에 대해 이미 "보고 싶어요"를 보냄
+        self.started    = time.time()
         self.token   = TELEGRAM_TOKEN
         self.enabled = bool(self.token)
         self.chat    = open(TELEGRAM_CHAT_FILE).read().strip() if os.path.exists(TELEGRAM_CHAT_FILE) else None
@@ -33,9 +51,12 @@ class TelegramBot:
             return
         threading.Thread(target=self._poll_loop, daemon=True).start()
         threading.Thread(target=self._send_loop, daemon=True).start()
+        threading.Thread(target=self._schedule_loop, daemon=True).start()
 
     # ── 상황 알림 (vision 스레드에서 호출 → 큐에 넣고 바로 돌아감) ──
     def notify(self, kind, text, photo=None):
+        if self.st.talk or time.time() < self.st.privacy_until:   # 듣는 중·고개 돌린 중엔 조용히
+            return
         if self.enabled and self.chat:
             try:
                 self.outbox.put_nowait((self.chat, text, photo))
@@ -86,9 +107,8 @@ class TelegramBot:
         try:
             me = self._api("getMe")
             try:   # 텔레그램 입력창 메뉴에 명령 목록 표시 (실패해도 봇은 동작)
-                self._api("setMyCommands", {"commands": json.dumps([
-                    {"command": "today", "description": "오늘의 기록"}, {"command": "status", "description": "지금 어떤지"},
-                    {"command": "photo", "description": "지금 모습 사진"}, {"command": "yesterday", "description": "어제의 기록"}])})
+                self._api("setMyCommands", {"commands": json.dumps(
+                    [{"command": c, "description": d} for c, d in COMMANDS], ensure_ascii=False)})
             except Exception:
                 pass
             self.status = f"@{me['username']}" + ("" if self.chat else " (/start 대기)")
@@ -150,5 +170,135 @@ class TelegramBot:
             self._send(chat, self.sit.diary_text(), photo)
         elif cmd in ("/yesterday", "어제"):
             self._send(chat, self.sit.diary_text(date.today() - timedelta(1)))
+        elif cmd in ("/talk", "듣기"):
+            if not self.listener or not self.st.mic_name:
+                self._send(chat, "지금은 마이크가 안 잡혀요. 웹캠이 꽂혀 있는지 봐 줄래요?")
+            elif self.listener.start_talk():
+                self._send(chat, "🎙 듣고 있어요. 천천히, 하고 싶은 만큼 말해요.\n그동안은 알림도 안 보낼게요. 다 말했으면 /done")
+            else:
+                self._send(chat, "이미 듣고 있어요. 다 말했으면 /done")
+        elif cmd in ("/done", "끝"):
+            r = self.listener.stop_talk() if self.listener else None
+            if not r:
+                self._send(chat, "지금은 듣기 모드가 아니에요. 털어놓고 싶으면 /talk")
+                return
+            self._request("DEEP_NOD")
+            self._send(chat, f"🫶 {fmt_dur(r[0])} 동안 들려줘서 고마워요. 혼자 다 안고 있지 않아도 돼요.\n"
+                             "오늘 이야기는 기록에 잘 넣어 둘게요.")
+        elif cmd in ("/peek", "둘러보기"):
+            self._peek(chat)
+        elif cmd in ("/breathe", "숨"):
+            if self._request("BREATHE"):
+                self._send(chat, f"🌬 {BREATHE_N}번만 같이 해요. 화면에서 눈을 떼고 저를 봐요.\n"
+                                 f"제가 고개를 들 때 {int(BREATHE_IN)}초 들이쉬고, 숙일 때 {int(BREATHE_OUT)}초 내쉬어요.")
+        elif cmd in ("/water", "물"):
+            self.sit.water()
+            self._request("CIRCLE")
+            self._send(chat, "💧 잘했어요! 약속대로 한 바퀴 🌀")
+        elif cmd in ("/privacy", "비밀"):
+            self.st.privacy_until = time.time() + PRIVACY_SEC
+            self.sit.log_event("PRIVACY", f"{int(PRIVACY_SEC)}s")
+            self._send(chat, f"🙈 {fmt_dur(PRIVACY_SEC)} 동안 고개 돌리고 있을게요. 다 되면 /back")
+        elif cmd in ("/back", "돌아와"):
+            on = time.time() < self.st.privacy_until
+            self.st.privacy_until = 0.0
+            self._send(chat, "👀 다시 볼게요!" if on else "계속 보고 있었어요 :)")
+        elif cmd in ("/later", "나중에"):
+            item = text.split(maxsplit=1)[1].strip() if len(text.split(maxsplit=1)) > 1 else ""
+            if not item:
+                self._send(chat, "오늘 밤에 다 해결하지 않아도 돼요. 내려놓고 싶은 일 하나만 이렇게 적어 줘요:\n/later 보고서 마무리")
+                return
+            items = self._later()
+            items.append({"text": item, "due": (date.today() + timedelta(1)).isoformat()})
+            self._later(items)
+            self._send(chat, f"📌 \"{item}\" — 맡았어요. 내일 아침에 알려 줄게요. 오늘은 내려놓아요.")
+        elif cmd in ("/memory", "추억"):
+            self._memory(chat)
         else:
             self._send(chat, HELP)
+
+    # ── 동작 요청 (control.py가 다음 틱에 실행) ──
+    def _request(self, kind):
+        if time.time() < self.st.privacy_until:
+            return False
+        self.st.request = (kind, time.time())
+        return True
+
+    def _peek(self, chat):
+        if time.time() < self.st.privacy_until:
+            self._send(chat, "지금은 고개를 돌리고 있어요. 다시 봐도 되면 /back")
+            return
+        self._request("PEEK")
+        t0 = time.time()
+        while self.st.anim_kind != "PEEK" and time.time() - t0 < 1.0:
+            time.sleep(0.02)
+        if self.st.anim_kind != "PEEK":         # 짐벌이 없거나 바쁨 → 지금 화면만
+            with self.st.lock:
+                raw = self.st.raw
+            if raw is None:
+                self._send(chat, "지금 카메라 화면이 없어요.")
+            else:
+                self._send(chat, "👀 고개는 못 돌렸지만, 지금 보이는 건 이래요.", cv2.imencode(".jpg", raw)[1].tobytes())
+            return
+        t0, shots = time.time(), []
+        for at in PEEK_SHOTS:
+            time.sleep(max(0.0, t0 + at - time.time()))
+            with self.st.lock:
+                if self.st.raw is not None:
+                    shots.append(self.st.raw)
+        if not shots:
+            self._send(chat, "지금 카메라 화면이 없어요.")
+            return
+        img = cv2.hconcat([cv2.resize(s, (480, 360)) for s in shots])
+        self._send(chat, random.choice(["👀 한 바퀴 둘러봤어요. 다 그대로 있어요.",
+                                        "👀 책상은 무사해요. 머그컵이 당신을 기다리고 있어요.",
+                                        "👀 별일 없어요. 저만 조금 심심했어요."]), cv2.imencode(".jpg", img)[1].tobytes())
+
+    def _memory(self, chat):
+        # 일주일 넘게 지난 웃음·브이 사진 하나 (없으면 아무 날이나)
+        old, any_ = [], []
+        for i in range(1, 400):
+            d = date.today() - timedelta(i)
+            for p in diary.photos(d):
+                if p["kind"] in ("smile", "candid", "then"):
+                    (old if i >= 7 else any_).append((d, p))
+        pool = old or any_
+        if not pool:
+            self._send(chat, "아직 꺼내 볼 추억이 없어요. 오늘부터 차곡차곡 모아 둘게요.")
+            return
+        d, p = random.choice(pool)
+        days = (date.today() - d).days
+        self._send(chat, f"📸 {days}일 전, {d.month}월 {d.day}일 {p['time']}의 당신이에요. 그때도 잘 해냈어요.",
+                   diary.photo_path(p["kind"], p["name"]))
+
+    def _later(self, items=None):
+        if items is None:
+            try:
+                return json.load(open(LATER_FILE, encoding="utf-8"))
+            except Exception:
+                return []
+        os.makedirs(LIFELOG_DIR, exist_ok=True)
+        json.dump(items, open(LATER_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+    # ── 알아서 보내는 것: 맡긴 일(아침), 오래 못 만났을 때 ──
+    def _schedule_loop(self):
+        while True:
+            time.sleep(30)
+            if not self.chat:
+                continue
+            try:
+                now = datetime.now()
+                items = self._later()
+                due = [x for x in items if x["due"] <= now.date().isoformat()]
+                if due and (self.sit.present or now.hour >= MORNING_HOUR) and now.hour >= 5:
+                    self._later([x for x in items if x not in due])
+                    lines = "\n".join(f"• {x['text']}" for x in due)
+                    self.outbox.put_nowait((self.chat, f"☀️ 좋은 아침이에요. 어제 맡겨 둔 거예요:\n{lines}\n하나씩만 하면 돼요.", None))
+                seen = diary.last_seen()
+                if seen and time.time() - seen > MISS_HOURS * 3600 and self.missed_for != seen and not self.sit.present \
+                        and time.time() - self.started > 600:     # 앱을 막 켰을 때는 보내지 않음
+                    self.missed_for = seen
+                    self.outbox.put_nowait((self.chat, "🪑 그냥 알려 주고 싶었어요. 책상 자리 따뜻하게 지키고 있어요.\n"
+                                                       "선반 위보다 여기 풍경이 훨씬 좋아요.", None))
+            except Exception as e:
+                print(f"텔레그램 예약 메시지 실패: {e}")
